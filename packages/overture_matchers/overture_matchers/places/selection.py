@@ -21,7 +21,6 @@ if TYPE_CHECKING:
     from pyspark.sql import DataFrame
 
 
-
 def add_base_active(matches: DataFrame, baseline: DataFrame) -> DataFrame:
     """Check if any of the providers for a given GERS ID are active.
 
