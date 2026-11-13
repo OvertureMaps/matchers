@@ -43,6 +43,7 @@ from overture_matchers.places.blocking import (
     repartition_by_pair_key,
     set_default_shuffle_partitions,
 )
+from overture_matchers.places.matches import accepted_pairs, match_results
 from overture_matchers.places.metrics import METRICS
 from overture_matchers.places.metrics.inputs import (
     PlacesMetricInputs,
@@ -82,6 +83,7 @@ from overture_matchers.places.scoring import (
     score_pairs,
 )
 from overture_matchers.places.selection import select_best_matches_and_fallout
+from overture_matchers.prematch import generate_history_pairs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -90,8 +92,8 @@ if TYPE_CHECKING:
 
 FEATURE_TYPE = "place"
 THEME = "places"
-# GraphFrames build. Its jar also carries the Python API.
-PACKAGES = ("graphframes:graphframes:0.8.3-spark3.4-s_2.12",)
+# GraphFrames 0.8.3 built for Spark 3.5. It has no dependencies beyond Spark.
+PACKAGES = ("graphframes:graphframes:0.8.3-spark3.5-s_2.12",)
 
 
 def setup(
@@ -185,6 +187,7 @@ def matching(
     model_jar: str,
     output_path: str | None = None,
     embeddings_cache_table: str | None = None,
+    output_debug: bool = True,
 ) -> MatchingOutput:
     """Generate candidate pairs, score them, and cluster the matches.
 
@@ -196,6 +199,8 @@ def matching(
             are written.
         embeddings_cache_table: Table holding name and taxonomy embeddings.
             Loaded before blocking, and only when the model uses cosine features.
+        output_debug: Whether ``output_path`` also receives the accepted
+            pairs, as ``matches_validated``.
     """
     spark = prepared.candidates.sparkSession
     normalized_jar = rewrite_s3_to_s3a(model_jar)
@@ -238,8 +243,12 @@ def matching(
         "scores",
         FEATURE_TYPE,
     )
-    del scores
-    raise NotImplementedError("matching: clustering is not ported yet")
+    validated = accepted_pairs(scores, generate_history_pairs(prepared.candidates))
+    if output_debug:
+        validated = io.checkpoint(
+            validated, output_path, "matches_validated", FEATURE_TYPE
+        )
+    return MatchingOutput(match_results(validated, prepared.candidates))
 
 
 def assign_ids(
@@ -330,6 +339,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         model_jar=config.model_jar,
         output_path=config.output_path,
         embeddings_cache_table=config.embeddings_cache_table,
+        output_debug=config.output_debug,
     )
     assigned = run_stage(
         spark,

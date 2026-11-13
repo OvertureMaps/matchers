@@ -9,6 +9,11 @@ from typing import TYPE_CHECKING
 
 from pyspark.sql import functions as F
 
+from overture_matchers.clustering import (
+    BASELINE_BASELINE,
+    CANDIDATE_CANDIDATE,
+    NO_MATCH,
+)
 from overture_matchers.metrics import (
     SHARED_METRICS,
     MetricRow,
@@ -16,12 +21,7 @@ from overture_matchers.metrics import (
 )
 from overture_matchers.places.metrics.feature_drift import compute_feature_stats
 from overture_matchers.places.metrics.inputs import PlacesMetricInputs
-from overture_matchers.places.selection import (
-    BASELINE_BASELINE,
-    CANDIDATE,
-    CANDIDATE_CANDIDATE,
-    NO_MATCH,
-)
+from overture_matchers.prematch import CANDIDATE
 
 if TYPE_CHECKING:
     from pyspark.sql import Column, DataFrame, Row
