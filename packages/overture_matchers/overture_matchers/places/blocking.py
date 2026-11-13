@@ -61,6 +61,11 @@ def set_default_shuffle_partitions(spark: SparkSession) -> None:
         spark.conf.set(SHUFFLE_PARTITIONS_CONF, DEFAULT_SHUFFLE_PARTITIONS)
 
 
+def shuffle_partition_count(spark: SparkSession) -> int:
+    """Return the partition count for blocking and scoring shuffles."""
+    return int(spark.conf.get(SHUFFLE_PARTITIONS_CONF))
+
+
 def _repartition_by_pair_key(df: DataFrame, num_partitions: int) -> DataFrame:
     return df.repartition(
         num_partitions, F.expr("xxhash64(id, provider, base_id, base_provider)")
@@ -177,7 +182,7 @@ def get_blocking_pairs(
         Checkpoint the result so blocking runs once.
     """
     spark = candidates.sparkSession
-    shuffle_partitions = int(spark.conf.get(SHUFFLE_PARTITIONS_CONF))
+    shuffle_partitions = shuffle_partition_count(spark)
     record_columns = [*RECORD_KEY, *PAIR_COLUMNS]
     unioned = (
         candidates.select(*record_columns)
