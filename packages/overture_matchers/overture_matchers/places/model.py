@@ -30,7 +30,7 @@ from pyspark.sql.types import (
 )
 
 from overture_matchers.places import features
-from overture_matchers.places.model_jar import CONFIG_RESOURCE, open_model_jar
+from overture_matchers.places.model_jar import open_model_jar
 from overture_matchers.sketches import BloomFilter, CountMinSketch
 
 if TYPE_CHECKING:
@@ -65,13 +65,16 @@ class PlacesModel:
     @classmethod
     def load(cls, spark: SparkSession, model_jar: str) -> PlacesModel:
         """Read settings from ``model_jar`` and check its booster's XGBoost version."""
+        with open_model_jar(spark, model_jar) as jar:
+            return cls.from_jar(jar)
+
+    @classmethod
+    def from_jar(cls, jar: zipfile.ZipFile) -> PlacesModel:
+        """Read settings from an open jar and check its booster's XGBoost version."""
         import xgboost
 
-        with open_model_jar(spark, model_jar) as jar:
-            check_xgboost_version(
-                jar.read(BLOCKING_BOOSTER_RESOURCE), xgboost.__version__
-            )
-            return cls.from_config(json.loads(jar.read(BLOCKING_CONFIG_RESOURCE)))
+        check_xgboost_version(jar.read(BLOCKING_BOOSTER_RESOURCE), xgboost.__version__)
+        return cls.from_config(json.loads(jar.read(BLOCKING_CONFIG_RESOURCE)))
 
     @classmethod
     def from_config(cls, config: dict) -> PlacesModel:
@@ -97,12 +100,6 @@ class PlacesModel:
             blocking_threshold=float(config["prediction_threshold"]),
             blocking_radius_meters=float(config["spatial_radius_m"]),
         )
-
-
-def read_scoring_config(spark: SparkSession, model_jar: str) -> dict:
-    """The jar's parsed scoring config."""
-    with open_model_jar(spark, model_jar) as jar:
-        return json.loads(jar.read(CONFIG_RESOURCE))
 
 
 def _read_jar_resource(resource_path: str, jar_name: str) -> bytes:

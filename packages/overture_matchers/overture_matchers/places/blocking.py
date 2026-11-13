@@ -66,7 +66,8 @@ def shuffle_partition_count(spark: SparkSession) -> int:
     return int(spark.conf.get(SHUFFLE_PARTITIONS_CONF))
 
 
-def _repartition_by_pair_key(df: DataFrame, num_partitions: int) -> DataFrame:
+def by_pair_key(df: DataFrame, num_partitions: int) -> DataFrame:
+    """``df`` hash partitioned on both sides' ``id`` and ``provider``."""
     return df.repartition(
         num_partitions, F.expr("xxhash64(id, provider, base_id, base_provider)")
     )
@@ -236,4 +237,4 @@ def get_blocking_pairs(
             *[F.col(f"left.{column_name}") for column_name in output_columns],
         )
     )
-    return _repartition_by_pair_key(joined, shuffle_partitions)
+    return by_pair_key(joined, shuffle_partitions)
