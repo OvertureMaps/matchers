@@ -39,12 +39,13 @@ def read_reference_dataset(
         return None
     with tempfile.TemporaryDirectory() as temp_dir:
         local_path = jar.extract(REFERENCE_RESOURCE, temp_dir)
-        jvm = spark.sparkContext._jvm
+        # overture_spark has no copy helper yet. See OvertureMaps/overture-core#179.
+        jvm = spark.sparkContext._jvm  # noqa: SLF001
         destination_path = jvm.org.apache.hadoop.fs.Path(
             f"{output_path}/{REFERENCE_RESOURCE}"
         )
         filesystem = destination_path.getFileSystem(
-            spark.sparkContext._jsc.hadoopConfiguration()
+            spark.sparkContext._jsc.hadoopConfiguration()  # noqa: SLF001
         )
         filesystem.copyFromLocalFile(
             False,

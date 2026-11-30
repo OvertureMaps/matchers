@@ -40,7 +40,9 @@ def sample_score_files(spark: SparkSession, scores: DataFrame) -> DataFrame:
         file_uri for file_uri in scores.inputFiles() if file_uri.endswith(".parquet")
     ]
     random.Random(SAMPLE_SEED).shuffle(parquet_files)
-    jvm, hadoop_conf = spark._jvm, spark._jsc.hadoopConfiguration()
+    # overture_spark has no file size helper yet. See OvertureMaps/overture-core#179.
+    jvm = spark._jvm  # noqa: SLF001
+    hadoop_conf = spark._jsc.hadoopConfiguration()  # noqa: SLF001
     selected_files, accumulated_bytes = [], 0
     for file_uri in parquet_files:
         if accumulated_bytes >= SAMPLE_BYTES:

@@ -68,7 +68,8 @@ def _sedona_version(spark: SparkSession) -> str | None:
     The jar is read first because address parsing runs there, and Glue loads
     the jar and the Python package separately.
     """
-    jvm = spark.sparkContext._jvm
+    # The jar version is only visible from the JVM.
+    jvm = spark.sparkContext._jvm  # noqa: SLF001
     loader = jvm.java.lang.Thread.currentThread().getContextClassLoader()
     with contextlib.suppress(Py4JJavaError):
         jar = jvm.java.lang.Class.forName(
