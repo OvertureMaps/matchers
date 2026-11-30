@@ -20,8 +20,8 @@ def assign_ids(
     candidates: DataFrame,
     selected_matches: DataFrame,
     provider: str,
+    feature_type: str,
     output_path: str | None = None,
-    feature_type: str = "place",
 ) -> DataFrame:
     """Give each selected candidate its baseline ID, or a new UUID if it has none.
 
@@ -34,9 +34,9 @@ def assign_ids(
         candidates: Raw candidates.
         selected_matches: ``id`` and ``base_id`` of each selected match.
         provider: The provider written to the result.
+        feature_type: Feature type of the ``idMap`` folder.
         output_path: Run folder for ``idMap``, or None to stay in memory. With a
             run folder, the SparkContext needs a checkpoint directory.
-        feature_type: Feature type of the ``idMap`` folder.
 
     Returns:
         The selected candidates with their assigned ``id`` and ``provider``.

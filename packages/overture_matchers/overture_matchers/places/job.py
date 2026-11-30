@@ -123,8 +123,8 @@ def assign_ids(
         raw.candidates,
         selected_matches,
         provider,
+        FEATURE_TYPE,
         output_path,
-        feature_type=FEATURE_TYPE,
     )
     return AssignIdsOutput(final, fallout)
 

@@ -135,7 +135,7 @@ def test_assign_ids_reuses_baseline_ids_and_mints_uuids(spark, tmp_path, output_
     run = str(tmp_path / output_path) if output_path else None
     if run:
         spark.sparkContext.setCheckpointDir(str(tmp_path / "checkpoints"))
-    final = assign_ids(candidates, selected_matches, "acme", run)
+    final = assign_ids(candidates, selected_matches, "acme", "place", run)
     rows = {r["name"]: r for r in final.collect()}
     assert final.columns == ["id", "name", "provider"]
     assert set(rows) == {"A", "B", "B2"}
