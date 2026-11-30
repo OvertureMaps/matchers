@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from overture_core.uuids_sql import generate_uuid4_sql
 from pyspark.sql import functions as F
 
 from overture_matchers.core import io
@@ -49,9 +50,9 @@ def assign_ids(
         )
         .select(
             "candidates.*",
-            F.coalesce("selected_matches.base_id", F.expr("uuid()")).alias(
-                "assigned_id"
-            ),
+            F.coalesce(
+                "selected_matches.base_id", F.expr(generate_uuid4_sql(engine="spark"))
+            ).alias("assigned_id"),
         )
     )
     if output_path is None:
