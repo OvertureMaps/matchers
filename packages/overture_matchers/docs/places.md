@@ -31,7 +31,7 @@ flowchart LR
 | `assign_ids` | Selects the best match in each cluster and assigns GERS IDs. | `final`, `fallout`, `idMap` |
 | `metrics` | Counts matches and churn. | `metrics` |
 
-`final` holds the records with their IDs, and `fallout` lists the other candidates in each cluster. Each one points to the selected candidate it duplicates. `idMap` maps each selected candidate's `id` to the ID it was assigned.
+`final` holds the records with their IDs, and `fallout` lists the other candidates in each cluster. Each one points to the selected candidate it duplicates. `idMap` maps each selected candidate's `id` to the ID it was assigned. The stage fails if a candidate `id` is null or repeats.
 
 ## Optional metrics inputs
 

@@ -66,7 +66,7 @@ def compute_match_type_distribution(inputs: MetricInputs) -> list[MetricRow]:
     """Compute pairs by sub-type, and the share of IDs duplicated on their own side."""
     by_type = (
         inputs.matches.groupBy("match_sub_type")
-        .agg(F.count("id").alias("count"))
+        .agg(F.count(F.lit(1)).alias("count"))
         .collect()
     )
     candidate_duplicate_count = _count_distinct_pair_ids(
@@ -217,7 +217,7 @@ def compute_cluster_stats(inputs: MetricInputs) -> list[MetricRow]:
 def compute_cluster_size_by_country(inputs: MetricInputs) -> list[MetricRow]:
     """Profile candidate count per cluster by the country of its smallest ID.
 
-    An ID in both candidates and baseline has two country rows, so its cluster is
+    Null and empty countries form one group. An ID in both candidates and baseline has two country rows, so its cluster is
     counted once per row.
     """
     countries = inputs.finalized_candidates.select("id", "country").unionByName(
@@ -230,7 +230,7 @@ def compute_cluster_size_by_country(inputs: MetricInputs) -> list[MetricRow]:
     )
     stats = (
         relevant.join(countries, relevant["first_id"] == countries["id"])
-        .groupBy("country")
+        .groupBy(F.coalesce("country", F.lit("")).alias("country"))
         .agg(
             F.percentile("candidate_entity_count", 0.99).alias("p99"),
             F.percentile("candidate_entity_count", 0.95).alias("p95"),
@@ -240,7 +240,7 @@ def compute_cluster_size_by_country(inputs: MetricInputs) -> list[MetricRow]:
             F.max("candidate_entity_count").alias("max"),
             F.min("candidate_entity_count").alias("min"),
             F.avg("candidate_entity_count").alias("avg"),
-            F.count("cluster_id").alias("total"),
+            F.count(F.lit(1)).alias("total"),
         )
         .collect()
     )
@@ -258,7 +258,7 @@ def compute_cluster_size_by_country(inputs: MetricInputs) -> list[MetricRow]:
     rows: list[MetricRow] = []
     for row in stats:
         rows += _build_stat_metric_rows(
-            "MatchClusterStatsByCountry", row, suffixes, row["country"] or ""
+            "MatchClusterStatsByCountry", row, suffixes, row["country"]
         )
     return rows
 
@@ -339,14 +339,20 @@ def compute_blocking_metrics(inputs: MetricInputs) -> list[MetricRow]:
     return rows
 
 
+def _count_distinct_ids(frame: DataFrame) -> int:
+    return frame.select("id").distinct().count()
+
+
 def compute_match_rates(inputs: MetricInputs) -> list[MetricRow]:
     """Compute the share of candidates that matched a baseline record.
 
     The ingest rate is over every candidate. The relative rate leaves out history
     matches and candidates that did not pass blocking, so it needs ``blocking``.
     """
-    candidates = inputs.finalized_candidates.count()
-    history = inputs.finalized_candidates.where(F.col("base_ids").isNotNull()).count()
+    candidates = _count_distinct_ids(inputs.finalized_candidates)
+    history = _count_distinct_ids(
+        inputs.finalized_candidates.where(F.col("base_ids").isNotNull())
+    )
     matched = (
         summarize_match_clusters(inputs.matches)
         .cache()
@@ -359,9 +365,11 @@ def compute_match_rates(inputs: MetricInputs) -> list[MetricRow]:
         ("MatchRateIngest", compute_percentage(matched, candidates), "")
     ]
     if inputs.blocking_pairs is not None:
-        passed = _filter_candidates_passing_blocking(
-            _filter_non_history_candidates(inputs), inputs.blocking_pairs
-        ).count()
+        passed = _count_distinct_ids(
+            _filter_candidates_passing_blocking(
+                _filter_non_history_candidates(inputs), inputs.blocking_pairs
+            )
+        )
         rows.append(
             ("MatchRateRelative", compute_percentage(matched - history, passed), "")
         )
@@ -382,7 +390,7 @@ def compute_feature_stats(inputs: MetricInputs) -> list[MetricRow]:
     """Compute mean, std, median, p10 and p90 per scoring feature, and drift z-scores.
 
     Drift is measured against the model's reference dataset and against the previous
-    run's metrics, when each is available.
+    run's metrics, when each is available. Features with no values get no drift.
     """
     if inputs.score_sample is None or not inputs.feature_order:
         return []
@@ -406,7 +414,8 @@ def compute_feature_stats(inputs: MetricInputs) -> list[MetricRow]:
     rows: list[MetricRow] = []
     current_means = {}
     for index, feature_name in enumerate(feature_names):
-        current_means[feature_name] = _coerce_to_float(row[f"mean{index}"])
+        if row[f"mean{index}"] is not None:
+            current_means[feature_name] = float(row[f"mean{index}"])
         for stat in ("mean", "std", "median", "p10", "p90"):
             value = row[f"{stat}{index}"]
             if value is not None:
@@ -430,7 +439,7 @@ def _compute_reference_z_scores(
     available_features = [
         feature_name
         for feature_name in feature_names
-        if feature_name in reference_dataset.columns
+        if feature_name in reference_dataset.columns and feature_name in current_means
     ]
     if not available_features:
         return []
@@ -476,13 +485,18 @@ def _compute_previous_release_z_scores(
     rows = []
     for feature_name in feature_names:
         previous_stats = stats_by_feature.get(feature_name)
-        if previous_stats is not None and previous_stats.get("std", 0.0) > 0:
+        if (
+            feature_name in current_means
+            and previous_stats is not None
+            and "mean" in previous_stats
+            and previous_stats.get("std", 0.0) > 0
+        ):
             rows.append(
                 (
                     "MatchFeatureZScorePrevRelease",
                     _compute_z_score(
                         current_means[feature_name],
-                        previous_stats.get("mean", 0.0),
+                        previous_stats["mean"],
                         previous_stats["std"],
                     ),
                     feature_name,

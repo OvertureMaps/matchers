@@ -125,6 +125,17 @@ def test_cluster_size_by_country(spark):
     assert rows[("MatchClusterStatsByCountryMax", "CA")] == 2
 
 
+def test_cluster_size_by_country_groups_null_and_empty_countries(spark):
+    inputs = build_metric_inputs(spark)._replace(
+        finalized_candidates=spark.createDataFrame(
+            [("a", None), ("b", "")], "id string, country string"
+        ),
+        finalized_baseline=spark.createDataFrame([], "id string, country string"),
+    )
+    rows = places.compute_cluster_size_by_country(inputs)
+    assert ("MatchClusterStatsByCountryTotal", 2.0, "") in rows
+
+
 def test_gers_uniqueness(spark):
     inputs = build_metric_inputs(spark)
     assert places.compute_gers_id_uniqueness(inputs) == [
@@ -140,7 +151,15 @@ def test_gers_uniqueness(spark):
 
 
 def test_match_rate_without_blocking(spark):
-    rows = index_metrics_by_key(places.compute_match_rates(build_metric_inputs(spark)))
+    inputs = build_metric_inputs(spark)
+    repeated_candidates = inputs.finalized_candidates.unionByName(
+        inputs.finalized_candidates
+    )
+    rows = index_metrics_by_key(
+        places.compute_match_rates(
+            inputs._replace(finalized_candidates=repeated_candidates)
+        )
+    )
     assert rows == {("MatchRateIngest", ""): pytest.approx(100 / 3)}
 
 
@@ -268,9 +287,14 @@ def test_score_distribution(spark):
 
 
 def test_feature_stats_against_the_previous_run(spark):
-    sample = spark.createDataFrame([(3.0, 1.0), (5.0, 1.0)], "f double, g double")
+    sample = spark.createDataFrame([(3.0, None), (5.0, None)], "f double, g double")
     previous_metrics = spark.createDataFrame(
-        [("MatchFeature.f", "mean", 2.0), ("MatchFeature.f", "std", 1.0)],
+        [
+            ("MatchFeature.f", "mean", 2.0),
+            ("MatchFeature.f", "std", 1.0),
+            ("MatchFeature.g", "mean", 2.0),
+            ("MatchFeature.g", "std", 1.0),
+        ],
         "metric_id string, sub_partition string, value double",
     )
     reference_dataset = spark.createDataFrame([(1.0,)], "other double")
@@ -287,6 +311,7 @@ def test_feature_stats_against_the_previous_run(spark):
     )
     assert rows[("MatchFeatureZScorePrevRelease", "f")] == 2.0
     assert ("MatchFeatureZScorePrevRelease", "g") not in rows
+    assert ("MatchFeature.g", "mean") not in rows
     assert not any(metric_id == "MatchFeatureZScore" for metric_id, _ in rows)
     assert (
         places.compute_feature_stats(build_metric_inputs(spark, score_sample=sample))

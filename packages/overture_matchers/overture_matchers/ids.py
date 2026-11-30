@@ -17,6 +17,25 @@ if TYPE_CHECKING:
 ID_MAP = "idMap"
 
 
+def check_candidate_ids_are_unique(candidates: DataFrame) -> None:
+    """Raise if a candidate ``id`` is null or repeats.
+
+    The join on ``id`` would drop null IDs, and give repeated IDs the same baseline ID.
+    """
+    counts = candidates.agg(
+        F.count(F.lit(1)).alias("rows"),
+        F.count_distinct("id").alias("distinct_ids"),
+        F.count("id").alias("non_null_ids"),
+    ).first()
+    null_ids = counts["rows"] - counts["non_null_ids"]
+    repeated_ids = counts["non_null_ids"] - counts["distinct_ids"]
+    if null_ids or repeated_ids:
+        raise ValueError(
+            f"candidates have {null_ids} rows with a null ID and {repeated_ids} extra rows "
+            "for repeated IDs"
+        )
+
+
 def assign_ids(
     candidates: DataFrame,
     selected_matches: DataFrame,
@@ -26,9 +45,8 @@ def assign_ids(
 ) -> DataFrame:
     """Give each selected candidate its baseline ID, or a new UUID if it has none.
 
-    If a candidate is not in ``selected_matches``, we drop it. We draw a new UUID
-    for each row, so duplicate raw rows get different IDs. We checkpoint the rows
-    before writing ``idMap``, so ``idMap`` and the returned rows have the same
+    If a candidate is not in ``selected_matches``, we drop it. We checkpoint the
+    rows before writing ``idMap``, so ``idMap`` and the returned rows have the same
     UUIDs.
 
     Args:
@@ -41,7 +59,11 @@ def assign_ids(
 
     Returns:
         The selected candidates with their assigned ``id`` and ``provider``.
+
+    Raises:
+        ValueError: A candidate ``id`` is null or repeats.
     """
+    check_candidate_ids_are_unique(candidates)
     assigned = (
         candidates.alias("candidates")
         .join(

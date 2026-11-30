@@ -113,12 +113,13 @@ def test_fallout_maps_other_candidates_to_the_selected_match(selected):
 
 @pytest.mark.parametrize("output_path", [None, "run"])
 def test_assign_ids_reuses_baseline_ids_and_mints_uuids(spark, tmp_path, output_path):
-    # "b" is in the raw candidates twice; "ghost" wins but is not a raw candidate.
+    # "ghost" is selected but is not a raw candidate.
     candidates = spark.createDataFrame(
-        [("a", "A"), ("b", "B"), ("b", "B2"), ("c", "C")], "id string, name string"
+        [("a", "A"), ("b", "B"), ("d", "D"), ("c", "C")], "id string, name string"
     )
     selected_matches = spark.createDataFrame(
-        [("a", "B-1"), ("b", None), ("ghost", None)], "id string, base_id string"
+        [("a", "B-1"), ("b", None), ("d", None), ("ghost", None)],
+        "id string, base_id string",
     )
     run = str(tmp_path / output_path) if output_path else None
     if run:
@@ -126,15 +127,23 @@ def test_assign_ids_reuses_baseline_ids_and_mints_uuids(spark, tmp_path, output_
     final = assign_ids(candidates, selected_matches, "acme", "place", run)
     rows = {r["name"]: r for r in final.collect()}
     assert final.columns == ["id", "name", "provider"]
-    assert set(rows) == {"A", "B", "B2"}
+    assert set(rows) == {"A", "B", "D"}
     assert rows["A"]["id"] == "B-1"
     assert len(rows["B"]["id"]) == 36
-    assert rows["B"]["id"] != rows["B2"]["id"]
+    assert rows["B"]["id"] != rows["D"]["id"]
     assert {r["provider"] for r in rows.values()} == {"acme"}
     if run:
         id_map = sorted(
             tuple(r) for r in spark.read.parquet(f"{run}/idMap/type=place").collect()
         )
         assert id_map == sorted(
-            [("a", "B-1"), ("b", rows["B"]["id"]), ("b", rows["B2"]["id"])]
+            [("a", "B-1"), ("b", rows["B"]["id"]), ("d", rows["D"]["id"])]
         )
+
+
+@pytest.mark.parametrize("ids", [["a", "a"], ["a", None]])
+def test_assign_ids_rejects_null_or_repeated_candidate_ids(spark, ids):
+    candidates = spark.createDataFrame([(i,) for i in ids], "id string")
+    selected_matches = spark.createDataFrame([("a", None)], "id string, base_id string")
+    with pytest.raises(ValueError, match="candidates have"):
+        assign_ids(candidates, selected_matches, "acme", "place")
