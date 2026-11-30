@@ -111,8 +111,7 @@ def test_fallout_maps_other_candidates_to_the_selected_match(selected):
     }
 
 
-@pytest.mark.parametrize("output_path", [None, "run"])
-def test_assign_ids_reuses_baseline_ids_and_mints_uuids(spark, tmp_path, output_path):
+def test_assign_ids_reuses_baseline_ids_and_mints_uuids(spark, tmp_path):
     # "ghost" is selected but is not a raw candidate.
     candidates = spark.createDataFrame(
         [("A", "a"), ("B", "b"), ("D", "d"), ("C", "c")], "name string, id string"
@@ -121,7 +120,7 @@ def test_assign_ids_reuses_baseline_ids_and_mints_uuids(spark, tmp_path, output_
         [("a", "B-1"), ("b", None), ("d", None), ("ghost", None)],
         "id string, base_id string",
     )
-    run = str(tmp_path / output_path) if output_path else None
+    run = str(tmp_path / "run")
     final = assign_ids(candidates, selected_matches, "acme", "place", run)
     rows = {r["name"]: r for r in final.collect()}
     assert final.columns == ["name", "id", "provider"]
@@ -130,18 +129,17 @@ def test_assign_ids_reuses_baseline_ids_and_mints_uuids(spark, tmp_path, output_
     assert len(rows["B"]["id"]) == 36
     assert rows["B"]["id"] != rows["D"]["id"]
     assert {r["provider"] for r in rows.values()} == {"acme"}
-    if run:
-        id_map = sorted(
-            tuple(r) for r in spark.read.parquet(f"{run}/idMap/type=place").collect()
-        )
-        assert id_map == sorted(
-            [("a", "B-1"), ("b", rows["B"]["id"]), ("d", rows["D"]["id"])]
-        )
+    id_map = sorted(
+        tuple(r) for r in spark.read.parquet(f"{run}/idMap/type=place").collect()
+    )
+    assert id_map == sorted(
+        [("a", "B-1"), ("b", rows["B"]["id"]), ("d", rows["D"]["id"])]
+    )
 
 
 @pytest.mark.parametrize("ids", [["a", "a"], ["a", None]])
-def test_assign_ids_rejects_null_or_repeated_candidate_ids(spark, ids):
+def test_assign_ids_rejects_null_or_repeated_candidate_ids(spark, tmp_path, ids):
     candidates = spark.createDataFrame([(i,) for i in ids], "id string")
     selected_matches = spark.createDataFrame([("a", None)], "id string, base_id string")
     with pytest.raises(ValueError, match="candidates have"):
-        assign_ids(candidates, selected_matches, "acme", "place")
+        assign_ids(candidates, selected_matches, "acme", "place", str(tmp_path))

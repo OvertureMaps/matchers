@@ -41,20 +41,21 @@ def assign_ids(
     selected_matches: DataFrame,
     provider: str,
     feature_type: str,
-    output_path: str | None = None,
+    output_path: str,
 ) -> DataFrame:
     """Give each selected candidate its baseline ID, or a new UUID if it has none.
 
     If a candidate is not in ``selected_matches``, we drop it. The returned rows
-    join the candidates to a written ``idMap``, or to a cached one in memory, so
-    ``idMap`` and the returned rows have the same UUIDs.
+    join the candidates to the written ``idMap``, so ``idMap`` and the returned
+    rows have the same UUIDs. A cached ``idMap`` could not promise this, because
+    Spark draws new UUIDs when it recomputes an evicted partition.
 
     Args:
         candidates: Raw candidates.
         selected_matches: ``id`` and ``base_id`` of each selected match.
         provider: The provider written to the result.
         feature_type: Feature type of the ``idMap`` folder.
-        output_path: Run folder for ``idMap``, or None to stay in memory.
+        output_path: Run folder for ``idMap``.
 
     Returns:
         The selected candidates with their assigned ``id`` and ``provider``.
@@ -73,10 +74,7 @@ def assign_ids(
             ),
         )
     )
-    if output_path is None:
-        id_map = id_map.cache()
-    else:
-        id_map = io.checkpoint(id_map, output_path, ID_MAP, feature_type)
+    id_map = io.checkpoint(id_map, output_path, ID_MAP, feature_type)
     return (
         candidates.join(id_map, "id")
         .select(

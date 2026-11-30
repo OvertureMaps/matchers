@@ -113,7 +113,7 @@ def assign_ids(
     prepared: SetupOutput,
     matched: MatchingOutput,
     provider: str,
-    output_path: str | None = None,
+    output_path: str,
 ) -> AssignIdsOutput:
     """Select the best match in each cluster and assign GERS IDs."""
     selected_matches, fallout = select_best_matches_and_fallout(
@@ -197,6 +197,8 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         config.provider,
         output_path=config.output_path,
     )
+    # Metrics reads the written outputs, so the selection caches are no longer needed.
+    spark.catalog.clearCache()
     run_stage(
         spark,
         config,

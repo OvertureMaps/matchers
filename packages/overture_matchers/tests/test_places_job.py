@@ -199,7 +199,7 @@ def test_run_local_rejects_missing_local_model_jar(tmp_path, params, bad_jar):
         run_local(lambda s, c: None, str(params_file))
 
 
-def test_assign_ids_and_metrics_stages(spark):
+def test_assign_ids_and_metrics_stages(spark, tmp_path):
     raw = RawInputs(
         spark.createDataFrame([("a", "x"), ("b", "y")], "id string, name string"),
         spark.createDataFrame([("B1", "acme")], "id string, provider string"),
@@ -232,7 +232,7 @@ def test_assign_ids_and_metrics_stages(spark):
             "composite_score double",
         )
     )
-    assigned = job.assign_ids(raw, prepared, matched, "acme")
+    assigned = job.assign_ids(raw, prepared, matched, "acme", str(tmp_path))
     final = {r["name"]: r["id"] for r in assigned.final.collect()}
     assert final["x"] == "B1"
     assert final["y"] not in ("b", "B1")
