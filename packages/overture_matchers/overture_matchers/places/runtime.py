@@ -63,9 +63,10 @@ def register_unique_name_h3_bin_udf(
     spark: SparkSession, ge2_filter_bytes: bytes, ge10_filter_bytes: bytes
 ) -> None:
     """Register the model jar's resolution-5 H3 name-repetition bin UDF."""
-    jvm = spark.sparkContext._jvm
+    # The unique-name Bloom filter UDF lives in the model jar.
+    jvm = spark.sparkContext._jvm  # noqa: SLF001
     jvm.org.overturemaps.places.features.BloomFeatures.registerUniqueName(
-        spark._jsparkSession,
+        spark._jsparkSession,  # noqa: SLF001
         _UNIQUE_NAME_H3_BIN_UDF,
         ge2_filter_bytes,
         ge10_filter_bytes,
