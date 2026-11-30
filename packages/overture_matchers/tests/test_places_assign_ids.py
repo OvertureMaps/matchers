@@ -3,7 +3,6 @@
 """Tests best match selection and ID assignment on a few clusters."""
 
 import pytest
-from pyspark.sql import functions as F
 
 from overture_matchers.ids import assign_ids
 from overture_matchers.places.selection import select_best_matches_and_fallout
@@ -110,17 +109,6 @@ def test_fallout_maps_other_candidates_to_the_selected_match(selected):
         ("d2", "d1"),
         ("e1", "e2"),
     }
-
-
-def test_select_best_matches_and_fallout_adds_missing_match_columns(spark):
-    matches = spark.createDataFrame([("n",)], "id string").withColumn(
-        "cluster_id", F.lit("c")
-    )
-    matches = matches.withColumn("match_type", F.lit("nomatch"))
-    baseline = spark.createDataFrame([], "id string, active int")
-    selected_matches, fallout = select_best_matches_and_fallout(matches, baseline)
-    assert [tuple(row) for row in selected_matches.collect()] == [("n", None)]
-    assert fallout.count() == 0
 
 
 @pytest.mark.parametrize("output_path", [None, "run"])

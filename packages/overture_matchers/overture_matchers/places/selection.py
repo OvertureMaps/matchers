@@ -18,31 +18,6 @@ BASELINE_BASELINE = "baseline_baseline"
 CANDIDATE_CANDIDATE = "candidate_candidate"
 CANDIDATE_BASELINE = "candidate_baseline"
 
-# Match columns we expect to be of string type.
-STRING_COLUMNS = (
-    "id",
-    "record_type",
-    "base_id",
-    "base_record_type",
-    "match_type",
-    "match_sub_type",
-    "cluster_id",
-    "provider",
-    "base_provider",
-)
-
-
-def coalesce_match_schema(matches: DataFrame) -> DataFrame:
-    """Add the match columns that ``matches`` lacks, with null (or default) values."""
-    for name in STRING_COLUMNS:
-        if name not in matches.columns:
-            matches = matches.withColumn(name, F.lit(None).cast("string"))
-    if "composite_score" not in matches.columns:
-        matches = matches.withColumn("composite_score", F.lit(-1.0))
-    if "base_active" not in matches.columns:
-        matches = matches.withColumn("base_active", F.lit(1))
-    return matches
-
 
 def add_base_active(matches: DataFrame, baseline: DataFrame) -> DataFrame:
     """Check if any of the providers for a given GERS ID are active.
@@ -213,9 +188,7 @@ def select_best_matches_and_fallout(
             mixes baseline and candidate records without a candidate-baseline pair,
             and its candidates would otherwise be in neither output.
     """
-    classified = _classify_clusters(
-        add_base_active(coalesce_match_schema(matches), baseline)
-    )
+    classified = _classify_clusters(add_base_active(matches, baseline))
     selected_matches = (
         _select_no_matches(classified)
         .unionByName(_select_best_inner_candidate(classified))
