@@ -188,7 +188,7 @@ def select_best_matches_and_fallout(
             mixes baseline and candidate records without a candidate-baseline pair,
             and its candidates would otherwise be in neither output.
     """
-    classified = _classify_clusters(add_base_active(matches, baseline))
+    classified = _classify_clusters(add_base_active(matches, baseline)).cache()
     selected_matches = (
         _select_no_matches(classified)
         .unionByName(_select_best_inner_candidate(classified))
