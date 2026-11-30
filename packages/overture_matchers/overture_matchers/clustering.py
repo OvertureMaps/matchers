@@ -62,11 +62,18 @@ def compute_connected_components(edges: DataFrame) -> DataFrame:
     spark: SparkSession = edges.sparkSession
     # GraphFrames 0.10.0 reads conf from SparkSession.getActiveSession, which
     # is thread-local in the JVM and can be unset on a fresh Py4J thread.
-    spark._jvm.org.apache.spark.sql.SparkSession.setActiveSession(spark._jsparkSession)
+    # PySpark has no public way to set it, and GraphFrames ships only as a jar.
+    jvm = spark._jvm  # noqa: SLF001
+    jvm.org.apache.spark.sql.SparkSession.setActiveSession(
+        spark._jsparkSession  # noqa: SLF001
+    )
     vertices = (
         edges.select(F.col("src").alias("id"))
         .union(edges.select(F.col("dst").alias("id")))
         .distinct()
     )
-    graph = spark._jvm.org.graphframes.GraphFrame(vertices._jdf, edges._jdf)
+    graph = jvm.org.graphframes.GraphFrame(
+        vertices._jdf,  # noqa: SLF001
+        edges._jdf,  # noqa: SLF001
+    )
     return DataFrame(graph.connectedComponents().run(), spark)
