@@ -184,9 +184,10 @@ def select_best_matches_and_fallout(
         Clusters with only baseline records have no selected match.
 
     Raises:
-        ValueError: A cluster with candidates has no selected match. This happens when it
-            mixes baseline and candidate records without a candidate-baseline pair,
-            and its candidates would otherwise be in neither output.
+        ValueError: A cluster with candidates has no selected match, so its
+            candidates would be in neither output. This happens when a cluster mixes
+            baseline and candidate records without a candidate-baseline pair, or
+            when two nomatch rows share a ``cluster_id``.
     """
     classified = _classify_clusters(add_base_active(matches, baseline)).cache()
     selected_matches = (
@@ -211,7 +212,9 @@ def select_best_matches_and_fallout(
     ]
     if orphan_clusters:
         raise ValueError(
-            f"clusters without a selected match, for example {orphan_clusters}"
+            "clusters have candidates but no candidate-baseline pair, or repeat a "
+            "nomatch cluster_id, so no match can be selected, for example "
+            f"{orphan_clusters}. Check matches/ for these cluster_ids."
         )
     # In candidate-only clusters, every other ID is fallout, whatever its record type.
     candidate_ids_by_cluster = _extract_pair_side_ids(

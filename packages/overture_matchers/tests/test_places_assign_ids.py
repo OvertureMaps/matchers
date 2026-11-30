@@ -115,18 +115,16 @@ def test_fallout_maps_other_candidates_to_the_selected_match(selected):
 def test_assign_ids_reuses_baseline_ids_and_mints_uuids(spark, tmp_path, output_path):
     # "ghost" is selected but is not a raw candidate.
     candidates = spark.createDataFrame(
-        [("a", "A"), ("b", "B"), ("d", "D"), ("c", "C")], "id string, name string"
+        [("A", "a"), ("B", "b"), ("D", "d"), ("C", "c")], "name string, id string"
     )
     selected_matches = spark.createDataFrame(
         [("a", "B-1"), ("b", None), ("d", None), ("ghost", None)],
         "id string, base_id string",
     )
     run = str(tmp_path / output_path) if output_path else None
-    if run:
-        spark.sparkContext.setCheckpointDir(str(tmp_path / "checkpoints"))
     final = assign_ids(candidates, selected_matches, "acme", "place", run)
     rows = {r["name"]: r for r in final.collect()}
-    assert final.columns == ["id", "name", "provider"]
+    assert final.columns == ["name", "id", "provider"]
     assert set(rows) == {"A", "B", "D"}
     assert rows["A"]["id"] == "B-1"
     assert len(rows["B"]["id"]) == 36

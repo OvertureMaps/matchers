@@ -4,6 +4,7 @@
 
 import json
 import zipfile
+from dataclasses import replace
 
 import pytest
 
@@ -43,7 +44,7 @@ def build_metric_inputs(spark, **optional):
     results = spark.createDataFrame(
         [("B1", "acme"), ("new", "acme")], "id string, provider string"
     )
-    return shared.MetricInputs(
+    return places.PlacesMetricInputs(
         candidates,
         baseline,
         finalized_candidates,
@@ -112,7 +113,8 @@ def test_cluster_stats(spark):
 
 def test_cluster_size_by_country(spark):
     inputs = build_metric_inputs(spark)
-    inputs = inputs._replace(
+    inputs = replace(
+        inputs,
         finalized_candidates=spark.createDataFrame(
             [("a", "US"), ("b", "CA"), ("c", "CA")], "id string, country string"
         ),
@@ -126,7 +128,8 @@ def test_cluster_size_by_country(spark):
 
 
 def test_cluster_size_by_country_groups_null_and_empty_countries(spark):
-    inputs = build_metric_inputs(spark)._replace(
+    inputs = replace(
+        build_metric_inputs(spark),
         finalized_candidates=spark.createDataFrame(
             [("a", None), ("b", "")], "id string, country string"
         ),
@@ -143,7 +146,7 @@ def test_gers_uniqueness(spark):
     ]
     duplicated_results = inputs.results.unionByName(inputs.results)
     assert (
-        places.compute_gers_id_uniqueness(inputs._replace(results=duplicated_results))[
+        places.compute_gers_id_uniqueness(replace(inputs, results=duplicated_results))[
             0
         ][1]
         == 0.0
@@ -157,7 +160,7 @@ def test_match_rate_without_blocking(spark):
     )
     rows = index_metrics_by_key(
         places.compute_match_rates(
-            inputs._replace(finalized_candidates=repeated_candidates)
+            replace(inputs, finalized_candidates=repeated_candidates)
         )
     )
     assert rows == {("MatchRateIngest", ""): pytest.approx(100 / 3)}
@@ -210,18 +213,16 @@ def test_feature_stats_with_a_model_jar(spark, tmp_path):
         )
         jar_file.write(next(reference.glob("*.parquet")), model_jar.REFERENCE_RESOURCE)
     sample = spark.createDataFrame([(3.0,), (5.0,)], "f double")
-    rows = index_metrics_by_key(
-        places.compute_feature_stats(
-            build_metric_inputs(
-                spark,
-                score_sample=sample,
-                feature_order=model_jar.read_feature_order(spark, str(jar_path)),
-                reference_dataset=model_jar.read_reference_dataset(
-                    spark, str(jar_path), str(tmp_path / "run")
-                ),
-            )
+    with model_jar.open_model_jar(spark, str(jar_path)) as jar:
+        inputs = build_metric_inputs(
+            spark,
+            score_sample=sample,
+            feature_order=model_jar.read_feature_order(jar),
+            reference_dataset=model_jar.read_reference_dataset(
+                spark, jar, str(tmp_path / "run")
+            ),
         )
-    )
+    rows = index_metrics_by_key(places.compute_feature_stats(inputs))
     assert rows[("MatchFeature.f", "mean")] == 4.0
     # (4 - 1) / sqrt(2)
     assert rows[("MatchFeatureZScore", "f")] == 2.1213

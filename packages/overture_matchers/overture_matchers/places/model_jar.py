@@ -23,26 +23,21 @@ def open_model_jar(spark: SparkSession, model_jar: str) -> zipfile.ZipFile:
     return zipfile.ZipFile(io.BytesIO(content))
 
 
-def read_feature_order(spark: SparkSession, model_jar: str) -> tuple[str, ...]:
+def read_feature_order(jar: zipfile.ZipFile) -> tuple[str, ...]:
     """Read the scoring feature names in model order."""
-    with open_model_jar(spark, model_jar) as jar:
-        config = json.loads(jar.read(CONFIG_RESOURCE))
-    return tuple(config["feature_order"])
+    return tuple(json.loads(jar.read(CONFIG_RESOURCE))["feature_order"])
 
 
 def read_reference_dataset(
-    spark: SparkSession, model_jar: str, output_path: str
+    spark: SparkSession, jar: zipfile.ZipFile, output_path: str
 ) -> DataFrame | None:
     """Read the model's reference feature table, or None if the jar has none.
 
     The file is copied into the run folder first, so executors can read it.
     """
-    with (
-        open_model_jar(spark, model_jar) as jar,
-        tempfile.TemporaryDirectory() as temp_dir,
-    ):
-        if REFERENCE_RESOURCE not in jar.namelist():
-            return None
+    if REFERENCE_RESOURCE not in jar.namelist():
+        return None
+    with tempfile.TemporaryDirectory() as temp_dir:
         local_path = jar.extract(REFERENCE_RESOURCE, temp_dir)
         jvm = spark.sparkContext._jvm
         destination_path = jvm.org.apache.hadoop.fs.Path(

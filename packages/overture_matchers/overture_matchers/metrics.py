@@ -2,17 +2,19 @@
 # Copyright (c) 2026 by the Overture Maps Foundation
 """Metrics and associated plumbing (theme-agnostic).
 
-A metric is a function from `MetricInputs` to a list of ``(metric_id, value,
-sub_partition)`` tuples. A metric that raises is logged and contributes no rows.
+A metric is a function from `MetricInputs`, or a theme's subclass of it, to a list of
+``(metric_id, value, sub_partition)`` tuples. A metric that raises is logged and
+contributes no rows.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, TypeVar
 
 from pyspark.sql import functions as F
 from pyspark.sql.types import (
@@ -47,12 +49,13 @@ ROW_SCHEMA = StructType(
 )
 
 
-class MetricInputs(NamedTuple):
-    """Everything a metric can read.
+@dataclass(frozen=True)
+class MetricInputs:
+    """Everything a shared metric can read.
 
     ``candidates`` and ``baseline`` are the raw inputs, ``finalized_*`` are setup's
-    outputs, and ``results`` is the assigned output. The last six fields are optional:
-    a metric that needs a missing one has no rows.
+    outputs, and ``results`` is the assigned output. ``previous_metrics`` is
+    optional: a metric that needs it has no rows when it is missing.
     """
 
     candidates: DataFrame
@@ -62,13 +65,10 @@ class MetricInputs(NamedTuple):
     matches: DataFrame
     results: DataFrame
     provider: str
-    blocking_pairs: DataFrame | None = None
-    scores: DataFrame | None = None
-    # A sample of ``scores`` that is small enough to profile feature by feature.
-    score_sample: DataFrame | None = None
-    feature_order: tuple[str, ...] = ()
-    reference_dataset: DataFrame | None = None
     previous_metrics: DataFrame | None = None
+
+
+InputsT = TypeVar("InputsT", bound=MetricInputs)
 
 
 def round_half_up(value: float, decimal_places: int) -> float:
@@ -183,7 +183,8 @@ SHARED_METRICS: tuple[tuple[str, Metric], ...] = (
 
 
 def compute_metrics(
-    inputs: MetricInputs, metrics: Iterable[tuple[str, Metric]]
+    inputs: InputsT,
+    metrics: Iterable[tuple[str, Callable[[InputsT], list[MetricRow]]]],
 ) -> list[MetricRow]:
     """Run each metric in order, skipping those that raise."""
     rows: list[MetricRow] = []

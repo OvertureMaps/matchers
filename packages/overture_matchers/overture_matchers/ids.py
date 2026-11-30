@@ -45,17 +45,16 @@ def assign_ids(
 ) -> DataFrame:
     """Give each selected candidate its baseline ID, or a new UUID if it has none.
 
-    If a candidate is not in ``selected_matches``, we drop it. We checkpoint the
-    rows before writing ``idMap``, so ``idMap`` and the returned rows have the same
-    UUIDs.
+    If a candidate is not in ``selected_matches``, we drop it. The returned rows
+    join the candidates to a written ``idMap``, or to a cached one in memory, so
+    ``idMap`` and the returned rows have the same UUIDs.
 
     Args:
         candidates: Raw candidates.
         selected_matches: ``id`` and ``base_id`` of each selected match.
         provider: The provider written to the result.
         feature_type: Feature type of the ``idMap`` folder.
-        output_path: Run folder for ``idMap``, or None to stay in memory. With a
-            run folder, the SparkContext needs a checkpoint directory.
+        output_path: Run folder for ``idMap``, or None to stay in memory.
 
     Returns:
         The selected candidates with their assigned ``id`` and ``provider``.
@@ -64,28 +63,27 @@ def assign_ids(
         ValueError: A candidate ``id`` is null or repeats.
     """
     check_candidate_ids_are_unique(candidates)
-    assigned = (
-        candidates.alias("candidates")
-        .join(
-            selected_matches.alias("selected_matches"),
-            F.col("candidates.id") == F.col("selected_matches.id"),
-        )
+    id_map = (
+        candidates.select("id")
+        .join(selected_matches.select("id", "base_id"), "id")
         .select(
-            "candidates.*",
-            F.coalesce(
-                "selected_matches.base_id", F.expr(generate_uuid4_sql(engine="spark"))
-            ).alias("assigned_id"),
+            "id",
+            F.coalesce("base_id", F.expr(generate_uuid4_sql(engine="spark"))).alias(
+                "assigned_id"
+            ),
         )
     )
     if output_path is None:
-        assigned = assigned.cache()
+        id_map = id_map.cache()
     else:
-        assigned = assigned.checkpoint()
-        io.write_output(
-            output_path, ID_MAP, feature_type, assigned.select("id", "assigned_id")
-        )
+        id_map = io.checkpoint(id_map, output_path, ID_MAP, feature_type)
     return (
-        assigned.withColumn("id", F.col("assigned_id"))
-        .drop("assigned_id")
+        candidates.join(id_map, "id")
+        .select(
+            *(
+                F.col("assigned_id").alias("id") if column == "id" else column
+                for column in candidates.columns
+            )
+        )
         .withColumn("provider", F.lit(provider))
     )

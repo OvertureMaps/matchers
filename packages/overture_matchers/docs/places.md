@@ -35,7 +35,7 @@ flowchart LR
 
 ## Optional metrics inputs
 
-The `metrics` stage also reads these inputs when a run has them. When one is missing or fails to load, the stage logs a warning and skips the metrics that need it.
+The `metrics` stage also reads these inputs when a run has them. When one is missing or fails to load, the stage logs a warning and skips the metrics that need it. The stage reads the feature order and the reference dataset from `modelJar` only when the run has `scores/`.
 
 | Input | Read from | Feeds |
 | --- | --- | --- |

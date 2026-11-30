@@ -15,6 +15,7 @@ from overture_matchers.core.stages import (
     SetupOutput,
 )
 from overture_matchers.places import job
+from overture_matchers.places.metrics import PlacesMetricInputs
 
 
 def test_output_names_match_scala_postfixes_and_are_unique():
@@ -108,19 +109,19 @@ def test_run_chains_stage_outputs_and_skips_on_rerun(spark, params, monkeypatch)
         return AssignIdsOutput(spark.range(6), spark.range(7))
 
     def metrics(
-        raw, prepared, matched, assigned, provider, load_optional_inputs=dict
+        raw, prepared, matched, assigned, provider, add_places_inputs=None
     ) -> MetricsOutput:
         calls["metrics"] = (
             assigned.final.count(),
             assigned.fallout.count(),
-            load_optional_inputs(),
+            add_places_inputs("shared"),
         )
         return MetricsOutput(spark.range(1))
 
-    def load_optional_metric_inputs(spark, config, feature_type):
-        return {"loaded": True}
+    def load_places_metric_inputs(spark, config, feature_type, shared):
+        return (shared, "loaded")
 
-    for fake in (setup, matching, assign_ids, metrics, load_optional_metric_inputs):
+    for fake in (setup, matching, assign_ids, metrics, load_places_metric_inputs):
         monkeypatch.setattr(job, fake.__name__, fake)
     config = job.RunConfig.from_params(
         params | {"matchHistory": "false", "blockingResolution": 14}
@@ -131,7 +132,7 @@ def test_run_chains_stage_outputs_and_skips_on_rerun(spark, params, monkeypatch)
         "setup": (2, False, 14),
         "matching": (3, 4, run),
         "assign_ids": (5, config.provider, run),
-        "metrics": (6, 7, {"loaded": True}),
+        "metrics": (6, 7, ("shared", "loaded")),
     }
     calls.clear()
     job.run(spark, config)
@@ -244,7 +245,9 @@ def test_assign_ids_and_metrics_stages(spark):
         matched,
         assigned,
         "acme",
-        load_optional_inputs=lambda: {"scores": scores},
+        add_places_inputs=lambda shared: PlacesMetricInputs.from_shared_inputs(
+            shared, scores=scores
+        ),
     )
     rows = {
         (r["metric_id"], r["sub_partition"]): r["value"] for r in out.metrics.collect()

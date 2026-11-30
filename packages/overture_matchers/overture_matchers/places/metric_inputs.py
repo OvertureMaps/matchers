@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""Loads optional places metric inputs."""
+"""Loads the places metric inputs that a run may lack."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from overture_matchers.core import io
 from overture_matchers.places import model_jar
+from overture_matchers.places.metrics import PlacesMetricInputs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
 
     from overture_matchers.core.config import RunConfig
+    from overture_matchers.metrics import MetricInputs
 
     T = TypeVar("T")
 
@@ -60,50 +62,64 @@ def _try_load_optional_input(description: str, loader: Callable[[], T]) -> T | N
         return None
 
 
-def _load_reference_dataset(spark: SparkSession, config: RunConfig) -> DataFrame | None:
-    reference_dataset = model_jar.read_reference_dataset(
-        spark, config.model_jar, config.output_path
+def _read_model_jar_inputs(
+    spark: SparkSession, config: RunConfig
+) -> tuple[tuple[str, ...], DataFrame | None]:
+    """Read the feature order and the reference dataset, opening the jar once."""
+    jar = _try_load_optional_input(
+        "feature stats", lambda: model_jar.open_model_jar(spark, config.model_jar)
     )
+    if jar is None:
+        return (), None
+    with jar:
+        feature_order = _try_load_optional_input(
+            "feature stats", lambda: model_jar.read_feature_order(jar)
+        )
+        reference_dataset = _try_load_optional_input(
+            "reference z-scores",
+            lambda: model_jar.read_reference_dataset(spark, jar, config.output_path),
+        )
     if reference_dataset is None:
         logger.warning("The model jar has no reference dataset; skipping z-scores")
-    return reference_dataset
+    return feature_order or (), reference_dataset
 
 
-def load_optional_metric_inputs(
-    spark: SparkSession, config: RunConfig, feature_type: str
-) -> dict[str, object]:
-    """Load the metric inputs that a run may lack. Anything missing is left out."""
+def load_places_metric_inputs(
+    spark: SparkSession, config: RunConfig, feature_type: str, shared: MetricInputs
+) -> PlacesMetricInputs:
+    """Add the inputs that this run has to ``shared``. Anything missing stays unset.
+
+    The model jar feeds only the feature stats, so it is read only when the run has
+    scores.
+    """
     scores = _try_load_optional_input(
         "score metrics",
         lambda: io.read_output_if_present(
             spark, config.output_path, "scores", feature_type
         ),
     )
-    found = {
-        "blocking_pairs": _try_load_optional_input(
+    score_sample, feature_order, reference_dataset = None, (), None
+    if scores is not None:
+        score_sample = _try_load_optional_input(
+            "feature stats", lambda: sample_score_files(spark, scores)
+        )
+        feature_order, reference_dataset = _read_model_jar_inputs(spark, config)
+    return PlacesMetricInputs.from_shared_inputs(
+        shared,
+        blocking_pairs=_try_load_optional_input(
             "blocking metrics",
             lambda: io.read_output_if_present(
                 spark, config.output_path, "blocking", feature_type
             ),
         ),
-        "scores": scores,
-        "score_sample": None
-        if scores is None
-        else _try_load_optional_input(
-            "feature stats", lambda: sample_score_files(spark, scores)
-        ),
-        "feature_order": _try_load_optional_input(
-            "feature stats",
-            lambda: model_jar.read_feature_order(spark, config.model_jar),
-        ),
-        "reference_dataset": _try_load_optional_input(
-            "reference z-scores", lambda: _load_reference_dataset(spark, config)
-        ),
-        "previous_metrics": _try_load_optional_input(
+        scores=scores,
+        score_sample=score_sample,
+        feature_order=feature_order,
+        reference_dataset=reference_dataset,
+        previous_metrics=_try_load_optional_input(
             "previous release z-scores",
             lambda: spark.read.parquet(config.previous_metrics_path),
         )
         if config.previous_metrics_path
         else None,
-    }
-    return {key: value for key, value in found.items() if value is not None}
+    )

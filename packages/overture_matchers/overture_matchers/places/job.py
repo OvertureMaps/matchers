@@ -31,8 +31,8 @@ from overture_matchers.metrics import (
     build_metrics_dataframe,
     compute_metrics,
 )
-from overture_matchers.places.metric_inputs import load_optional_metric_inputs
-from overture_matchers.places.metrics import METRICS
+from overture_matchers.places.metric_inputs import load_places_metric_inputs
+from overture_matchers.places.metrics import METRICS, PlacesMetricInputs
 from overture_matchers.places.prepare import (
     BLOCKING_RESOLUTION,
     add_base_ids,
@@ -135,14 +135,16 @@ def metrics(
     matched: MatchingOutput,
     assigned: AssignIdsOutput,
     provider: str,
-    load_optional_inputs: Callable[[], dict[str, object]] = dict,
+    add_places_inputs: Callable[
+        [MetricInputs], PlacesMetricInputs
+    ] = PlacesMetricInputs.from_shared_inputs,
 ) -> MetricsOutput:
     """Count matches and churn.
 
-    ``load_optional_inputs`` returns the optional `MetricInputs` fields that this run
-    has. It is called only when the stage runs.
+    ``add_places_inputs`` adds the optional inputs that this run has. It is called
+    only when the stage runs.
     """
-    inputs = MetricInputs(
+    shared = MetricInputs(
         raw.candidates,
         raw.baseline,
         prepared.candidates,
@@ -150,9 +152,8 @@ def metrics(
         matched.matches,
         assigned.final,
         provider,
-        **load_optional_inputs(),
     )
-    rows = compute_metrics(inputs, METRICS)
+    rows = compute_metrics(add_places_inputs(shared), METRICS)
     spark = raw.candidates.sparkSession
     return MetricsOutput(
         build_metrics_dataframe(spark, rows, THEME, FEATURE_TYPE, provider)
@@ -206,8 +207,8 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         matched,
         assigned,
         config.provider,
-        load_optional_inputs=lambda: load_optional_metric_inputs(
-            spark, config, FEATURE_TYPE
+        add_places_inputs=lambda shared: load_places_metric_inputs(
+            spark, config, FEATURE_TYPE, shared
         ),
     )
 

@@ -7,7 +7,9 @@ import zipfile
 from types import SimpleNamespace
 
 from overture_matchers.core import io
+from overture_matchers.metrics import MetricInputs
 from overture_matchers.places import metric_inputs, model_jar
+from overture_matchers.places.metrics import PlacesMetricInputs
 
 
 def _write_model_jar(path, features=("f",)):
@@ -16,6 +18,9 @@ def _write_model_jar(path, features=("f",)):
             model_jar.CONFIG_RESOURCE, json.dumps({"feature_order": features})
         )
     return str(path)
+
+
+SHARED = MetricInputs(None, None, None, None, None, None, "acme")
 
 
 def test_loads_what_the_run_folder_has(spark, tmp_path, monkeypatch):
@@ -33,22 +38,21 @@ def test_loads_what_the_run_folder_has(spark, tmp_path, monkeypatch):
     )
     # One file is enough to reach the target.
     monkeypatch.setattr(metric_inputs, "SAMPLE_BYTES", 1)
-    found = metric_inputs.load_optional_metric_inputs(spark, config, "place")
-    assert set(found) == {
-        "scores",
-        "score_sample",
-        "feature_order",
-        "previous_metrics",
-    }
-    assert found["scores"].count() == 4
-    assert len(found["score_sample"].inputFiles()) == 1
-    assert found["feature_order"] == ("f",)
+    found = metric_inputs.load_places_metric_inputs(spark, config, "place", SHARED)
+    assert found.provider == "acme"
+    assert found.blocking_pairs is None
+    assert found.reference_dataset is None
+    assert found.scores.count() == 4
+    assert len(found.score_sample.inputFiles()) == 1
+    assert found.feature_order == ("f",)
+    assert found.previous_metrics.count() == 1
 
 
-def test_leaves_out_what_is_missing_or_unreadable(spark, tmp_path):
+def test_skips_the_model_jar_without_scores(spark, tmp_path):
     config = SimpleNamespace(
         output_path=str(tmp_path / "run"),
-        model_jar=str(tmp_path / "missing.jar"),
+        model_jar=_write_model_jar(tmp_path / "model.jar"),
         previous_metrics_path=None,
     )
-    assert metric_inputs.load_optional_metric_inputs(spark, config, "place") == {}
+    found = metric_inputs.load_places_metric_inputs(spark, config, "place", SHARED)
+    assert found == PlacesMetricInputs.from_shared_inputs(SHARED)

@@ -4,13 +4,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING
 
 from pyspark.sql import functions as F
 
 from overture_matchers.metrics import (
     SHARED_METRICS,
-    Metric,
     MetricInputs,
     MetricRow,
     compute_percentage,
@@ -25,6 +26,34 @@ from overture_matchers.places.selection import (
 
 if TYPE_CHECKING:
     from pyspark.sql import Column, DataFrame, Row
+
+
+@dataclass(frozen=True)
+class PlacesMetricInputs(MetricInputs):
+    """Everything a places metric can read.
+
+    The places fields are optional: a metric that needs a missing one has no rows.
+    """
+
+    blocking_pairs: DataFrame | None = None
+    scores: DataFrame | None = None
+    # A sample of ``scores`` that is small enough to profile feature by feature.
+    score_sample: DataFrame | None = None
+    feature_order: tuple[str, ...] = ()
+    reference_dataset: DataFrame | None = None
+
+    @classmethod
+    def from_shared_inputs(
+        cls, shared: MetricInputs, **places_fields: object
+    ) -> PlacesMetricInputs:
+        """Add the places fields to ``shared``. Fields passed here replace shared ones."""
+        shared_fields = {
+            field.name: getattr(shared, field.name) for field in fields(shared)
+        }
+        return cls(**(shared_fields | places_fields))
+
+
+PlacesMetric = Callable[[PlacesMetricInputs], list[MetricRow]]
 
 SCORE_BUCKETS = (
     ("clear_no_match", 0.0, 0.1),
@@ -43,13 +72,17 @@ def _coerce_to_float(value: object) -> float:
 def _build_stat_metric_rows(
     metric_id_prefix: str,
     row: Row,
-    suffix_by_field: dict[str, str],
+    field_names: Iterable[str],
     sub_partition: str = "",
 ) -> list[MetricRow]:
-    """Build one metric row per entry of ``suffix_by_field``."""
+    """Build one metric row per field, with the capitalized field name as suffix."""
     return [
-        (metric_id_prefix + suffix, _coerce_to_float(row[field]), sub_partition)
-        for field, suffix in suffix_by_field.items()
+        (
+            metric_id_prefix + field.capitalize(),
+            _coerce_to_float(row[field]),
+            sub_partition,
+        )
+        for field in field_names
     ]
 
 
@@ -148,30 +181,22 @@ def summarize_match_clusters(matches: DataFrame) -> DataFrame:
     )
 
 
-def _build_size_stat_columns(column_name: str) -> list[Column]:
+def _build_size_stat_columns(
+    column_name: str, percentiles: Iterable[int], extra_columns: dict[str, Column]
+) -> dict[str, Column]:
+    """Map each stat's field name to its column: percentiles, avg, min, max, extras."""
     column = F.col(column_name)
-    return [
-        F.percentile(column_name, 0.99).alias("p99"),
-        F.percentile(column_name, 0.75).alias("p75"),
-        F.percentile(column_name, 0.5).alias("p50"),
-        F.percentile(column_name, 0.25).alias("p25"),
-        F.avg(column).alias("avg"),
-        F.stddev(column).alias("std"),
-        F.min(column).alias("min"),
-        F.max(column).alias("max"),
-    ]
+    return {
+        **{f"p{p}": F.percentile(column_name, p / 100) for p in percentiles},
+        "avg": F.avg(column),
+        "min": F.min(column),
+        "max": F.max(column),
+        **extra_columns,
+    }
 
 
-CLUSTER_SIZE_SUFFIXES = {
-    "p99": "P99",
-    "p75": "P75",
-    "p50": "P50",
-    "p25": "P25",
-    "avg": "Avg",
-    "std": "Std",
-    "min": "Min",
-    "max": "Max",
-}
+def _alias_stat_columns(stat_columns: dict[str, Column]) -> list[Column]:
+    return [column.alias(name) for name, column in stat_columns.items()]
 
 
 def compute_cluster_stats(inputs: MetricInputs) -> list[MetricRow]:
@@ -184,10 +209,6 @@ def compute_cluster_stats(inputs: MetricInputs) -> list[MetricRow]:
         .collect()
     }
     relevant = clusters_df.where(F.col("type").isin("match", "candidates-only"))
-    sizes = relevant.agg(*_build_size_stat_columns("cluster_size")).first()
-    candidate_sizes = relevant.agg(
-        *_build_size_stat_columns("candidate_entity_count")
-    ).first()
     duplicated = clusters_df.where(
         F.col("cluster_size") - F.col("candidate_entity_count") > 1
     ).count()
@@ -205,23 +226,29 @@ def compute_cluster_stats(inputs: MetricInputs) -> list[MetricRow]:
         )
     )
     rows.append(("MatchDuplicatedIdCount", float(duplicated), ""))
-    rows += _build_stat_metric_rows(
-        "MatchClusterSizeStats", sizes, CLUSTER_SIZE_SUFFIXES
-    )
-    rows += _build_stat_metric_rows(
-        "MatchClusterCandidateSizeStats", candidate_sizes, CLUSTER_SIZE_SUFFIXES
-    )
+    for metric_id_prefix, column_name in (
+        ("MatchClusterSizeStats", "cluster_size"),
+        ("MatchClusterCandidateSizeStats", "candidate_entity_count"),
+    ):
+        stat_columns = _build_size_stat_columns(
+            column_name, (99, 75, 50, 25), {"std": F.stddev(column_name)}
+        )
+        stats = relevant.agg(*_alias_stat_columns(stat_columns)).first()
+        rows += _build_stat_metric_rows(metric_id_prefix, stats, stat_columns)
     return rows
 
 
 def compute_cluster_size_by_country(inputs: MetricInputs) -> list[MetricRow]:
     """Profile candidate count per cluster by the country of its smallest ID.
 
-    Null and empty countries form one group. An ID in both candidates and baseline has two country rows, so its cluster is
-    counted once per row.
+    Null and empty countries form one group. An ID in both candidates and baseline has
+    two country rows, so its cluster is counted once per row.
     """
     countries = inputs.finalized_candidates.select("id", "country").unionByName(
         inputs.finalized_baseline.select("id", "country")
+    )
+    stat_columns = _build_size_stat_columns(
+        "candidate_entity_count", (99, 95, 75, 50, 25), {"total": F.count(F.lit(1))}
     )
     relevant = (
         summarize_match_clusters(inputs.matches)
@@ -231,34 +258,13 @@ def compute_cluster_size_by_country(inputs: MetricInputs) -> list[MetricRow]:
     stats = (
         relevant.join(countries, relevant["first_id"] == countries["id"])
         .groupBy(F.coalesce("country", F.lit("")).alias("country"))
-        .agg(
-            F.percentile("candidate_entity_count", 0.99).alias("p99"),
-            F.percentile("candidate_entity_count", 0.95).alias("p95"),
-            F.percentile("candidate_entity_count", 0.75).alias("p75"),
-            F.percentile("candidate_entity_count", 0.5).alias("p50"),
-            F.percentile("candidate_entity_count", 0.25).alias("p25"),
-            F.max("candidate_entity_count").alias("max"),
-            F.min("candidate_entity_count").alias("min"),
-            F.avg("candidate_entity_count").alias("avg"),
-            F.count(F.lit(1)).alias("total"),
-        )
+        .agg(*_alias_stat_columns(stat_columns))
         .collect()
     )
-    suffixes = {
-        "p99": "P99",
-        "p95": "P95",
-        "p75": "P75",
-        "p50": "P50",
-        "p25": "P25",
-        "max": "Max",
-        "min": "Min",
-        "avg": "Avg",
-        "total": "Total",
-    }
     rows: list[MetricRow] = []
     for row in stats:
         rows += _build_stat_metric_rows(
-            "MatchClusterStatsByCountry", row, suffixes, row["country"]
+            "MatchClusterStatsByCountry", row, stat_columns, row["country"]
         )
     return rows
 
@@ -291,7 +297,7 @@ def _filter_candidates_passing_blocking(
     return candidate_feed.join(passing_ids, "id", "left_semi")
 
 
-def compute_blocking_metrics(inputs: MetricInputs) -> list[MetricRow]:
+def compute_blocking_metrics(inputs: PlacesMetricInputs) -> list[MetricRow]:
     """Compute pass and block rates of the candidate feed, and partners per candidate."""
     if inputs.blocking_pairs is None:
         return []
@@ -343,7 +349,7 @@ def _count_distinct_ids(frame: DataFrame) -> int:
     return frame.select("id").distinct().count()
 
 
-def compute_match_rates(inputs: MetricInputs) -> list[MetricRow]:
+def compute_match_rates(inputs: PlacesMetricInputs) -> list[MetricRow]:
     """Compute the share of candidates that matched a baseline record.
 
     The ingest rate is over every candidate. The relative rate leaves out history
@@ -386,7 +392,7 @@ def _compute_z_score(
     )
 
 
-def compute_feature_stats(inputs: MetricInputs) -> list[MetricRow]:
+def compute_feature_stats(inputs: PlacesMetricInputs) -> list[MetricRow]:
     """Compute mean, std, median, p10 and p90 per scoring feature, and drift z-scores.
 
     Drift is measured against the model's reference dataset and against the previous
@@ -505,7 +511,7 @@ def _compute_previous_release_z_scores(
     return rows
 
 
-def compute_score_distribution(inputs: MetricInputs) -> list[MetricRow]:
+def compute_score_distribution(inputs: PlacesMetricInputs) -> list[MetricRow]:
     """Compute pair counts and shares in each ``composite_score`` bucket."""
     if inputs.scores is None:
         return []
@@ -527,7 +533,7 @@ def compute_score_distribution(inputs: MetricInputs) -> list[MetricRow]:
     ]
 
 
-PLACES_METRICS: tuple[tuple[str, Metric], ...] = (
+PLACES_METRICS: tuple[tuple[str, PlacesMetric], ...] = (
     ("Places Match Type Distribution", compute_match_type_distribution),
     ("Places Cluster Stats", compute_cluster_stats),
     ("Cluster Sizes By Country", compute_cluster_size_by_country),
@@ -538,4 +544,4 @@ PLACES_METRICS: tuple[tuple[str, Metric], ...] = (
     ("Places Score Distribution", compute_score_distribution),
 )
 
-METRICS = SHARED_METRICS + PLACES_METRICS
+METRICS: tuple[tuple[str, PlacesMetric], ...] = SHARED_METRICS + PLACES_METRICS
