@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""Places metrics: cluster shape, match rates, blocking, and score profiles."""
+"""Places metrics: cluster shape, match rates, blocking, and score distribution."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from overture_matchers.metrics import (
     MetricInputs,
     MetricRow,
     compute_percentage,
-    round_half_up,
 )
+from overture_matchers.places.feature_drift import compute_feature_stats
 from overture_matchers.places.selection import (
     BASELINE_BASELINE,
     CANDIDATE,
@@ -379,135 +379,6 @@ def compute_match_rates(inputs: PlacesMetricInputs) -> list[MetricRow]:
         rows.append(
             ("MatchRateRelative", compute_percentage(matched - history, passed), "")
         )
-    return rows
-
-
-def _compute_z_score(
-    current_mean: float,
-    baseline_mean: float,
-    baseline_standard_deviation: float,
-) -> float:
-    return round_half_up(
-        (current_mean - baseline_mean) / baseline_standard_deviation, 4
-    )
-
-
-def compute_feature_stats(inputs: PlacesMetricInputs) -> list[MetricRow]:
-    """Compute mean, std, median, p10 and p90 per scoring feature, and drift z-scores.
-
-    Drift is measured against the model's reference dataset and against the previous
-    run's metrics, when each is available. Features with no values get no drift.
-    """
-    if inputs.score_sample is None or not inputs.feature_order:
-        return []
-    feature_names = inputs.feature_order
-    sample = inputs.score_sample.select(
-        *(
-            F.col(feature_name).cast("double").alias(feature_name)
-            for feature_name in feature_names
-        )
-    )
-    aggregations = []
-    for index, feature_name in enumerate(feature_names):
-        aggregations += [
-            F.mean(feature_name).alias(f"mean{index}"),
-            F.stddev(feature_name).alias(f"std{index}"),
-            F.percentile(feature_name, 0.5).alias(f"median{index}"),
-            F.percentile(feature_name, 0.1).alias(f"p10{index}"),
-            F.percentile(feature_name, 0.9).alias(f"p90{index}"),
-        ]
-    row = sample.agg(*aggregations).first()
-    rows: list[MetricRow] = []
-    current_means = {}
-    for index, feature_name in enumerate(feature_names):
-        if row[f"mean{index}"] is not None:
-            current_means[feature_name] = float(row[f"mean{index}"])
-        for stat in ("mean", "std", "median", "p10", "p90"):
-            value = row[f"{stat}{index}"]
-            if value is not None:
-                rows.append((f"MatchFeature.{feature_name}", float(value), stat))
-    rows += _compute_reference_z_scores(
-        inputs.reference_dataset, feature_names, current_means
-    )
-    rows += _compute_previous_release_z_scores(
-        inputs.previous_metrics, feature_names, current_means
-    )
-    return rows
-
-
-def _compute_reference_z_scores(
-    reference_dataset: DataFrame | None,
-    feature_names: tuple[str, ...],
-    current_means: dict[str, float],
-) -> list[MetricRow]:
-    if reference_dataset is None:
-        return []
-    available_features = [
-        feature_name
-        for feature_name in feature_names
-        if feature_name in reference_dataset.columns and feature_name in current_means
-    ]
-    if not available_features:
-        return []
-    aggregations = []
-    for index, feature_name in enumerate(available_features):
-        feature_column = F.col(feature_name).cast("double")
-        aggregations += [
-            F.avg(feature_column).alias(f"mean{index}"),
-            F.stddev(feature_column).alias(f"std{index}"),
-        ]
-    row = reference_dataset.agg(*aggregations).first()
-    rows = []
-    for index, feature_name in enumerate(available_features):
-        standard_deviation = _coerce_to_float(row[f"std{index}"])
-        if standard_deviation > 0:
-            rows.append(
-                (
-                    "MatchFeatureZScore",
-                    _compute_z_score(
-                        current_means[feature_name],
-                        _coerce_to_float(row[f"mean{index}"]),
-                        standard_deviation,
-                    ),
-                    feature_name,
-                )
-            )
-    return rows
-
-
-def _compute_previous_release_z_scores(
-    previous_metrics: DataFrame | None,
-    feature_names: tuple[str, ...],
-    current_means: dict[str, float],
-) -> list[MetricRow]:
-    if previous_metrics is None:
-        return []
-    prefix = "MatchFeature."
-    stats_by_feature: dict[str, dict[str, float]] = {}
-    for row in previous_metrics.where(F.col("metric_id").startswith(prefix)).collect():
-        stats_by_feature.setdefault(row["metric_id"][len(prefix) :], {})[
-            row["sub_partition"]
-        ] = float(row["value"])
-    rows = []
-    for feature_name in feature_names:
-        previous_stats = stats_by_feature.get(feature_name)
-        if (
-            feature_name in current_means
-            and previous_stats is not None
-            and "mean" in previous_stats
-            and previous_stats.get("std", 0.0) > 0
-        ):
-            rows.append(
-                (
-                    "MatchFeatureZScorePrevRelease",
-                    _compute_z_score(
-                        current_means[feature_name],
-                        previous_stats["mean"],
-                        previous_stats["std"],
-                    ),
-                    feature_name,
-                )
-            )
     return rows
 
 
