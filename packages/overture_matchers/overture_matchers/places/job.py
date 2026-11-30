@@ -31,8 +31,11 @@ from overture_matchers.metrics import (
     build_metrics_dataframe,
     compute_metrics,
 )
-from overture_matchers.places.metric_inputs import load_places_metric_inputs
-from overture_matchers.places.metrics import METRICS, PlacesMetricInputs
+from overture_matchers.places.metrics import METRICS
+from overture_matchers.places.metrics.inputs import (
+    PlacesMetricInputs,
+    load_places_metric_inputs,
+)
 from overture_matchers.places.prepare import (
     BLOCKING_RESOLUTION,
     add_base_ids,

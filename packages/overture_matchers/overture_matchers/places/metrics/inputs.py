@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""Loads the places metric inputs that a run may lack."""
+"""The inputs places metrics read, and loading the ones a run may lack."""
 
 from __future__ import annotations
 
 import logging
 import random
+from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING
 
 from overture_matchers.core import io
+from overture_matchers.metrics import MetricInputs
 from overture_matchers.places import model_jar
-from overture_matchers.places.metrics import PlacesMetricInputs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
 
     from overture_matchers.core.config import RunConfig
-    from overture_matchers.metrics import MetricInputs
 
     T = TypeVar("T")
 
@@ -28,6 +28,31 @@ logger = logging.getLogger(__name__)
 # Sampled score files stop once they add up to this many bytes.
 SAMPLE_BYTES = 200 * 1024 * 1024
 SAMPLE_SEED = 42
+
+
+@dataclass(frozen=True)
+class PlacesMetricInputs(MetricInputs):
+    """Everything a places metric can read.
+
+    The places fields are optional: a metric that needs a missing one has no rows.
+    """
+
+    blocking_pairs: DataFrame | None = None
+    scores: DataFrame | None = None
+    # A sample of ``scores`` that is small enough to profile feature by feature.
+    score_sample: DataFrame | None = None
+    feature_order: tuple[str, ...] = ()
+    reference_dataset: DataFrame | None = None
+
+    @classmethod
+    def from_shared_inputs(
+        cls, shared: MetricInputs, **places_fields: object
+    ) -> PlacesMetricInputs:
+        """Add the places fields to ``shared``. Fields passed here replace shared ones."""
+        shared_fields = {
+            field.name: getattr(shared, field.name) for field in fields(shared)
+        }
+        return cls(**(shared_fields | places_fields))
 
 
 def sample_score_files(spark: SparkSession, scores: DataFrame) -> DataFrame:

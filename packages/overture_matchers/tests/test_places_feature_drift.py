@@ -6,11 +6,11 @@ import json
 import zipfile
 
 from overture_matchers.places import model_jar
-from overture_matchers.places.feature_drift import (
+from overture_matchers.places.metrics.feature_drift import (
     build_previous_release_z_scores,
     compute_feature_stats,
 )
-from overture_matchers.places.metrics import PlacesMetricInputs
+from overture_matchers.places.metrics.inputs import PlacesMetricInputs
 
 
 def build_feature_inputs(**feature_inputs):

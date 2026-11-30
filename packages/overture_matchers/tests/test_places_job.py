@@ -15,7 +15,7 @@ from overture_matchers.core.stages import (
     SetupOutput,
 )
 from overture_matchers.places import job
-from overture_matchers.places.metrics import PlacesMetricInputs
+from overture_matchers.places.metrics.inputs import PlacesMetricInputs
 
 
 def test_output_names_match_scala_postfixes_and_are_unique():

@@ -13,7 +13,7 @@ from overture_matchers.metrics import MetricRow, round_half_up
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame
 
-    from overture_matchers.places.metrics import PlacesMetricInputs
+    from overture_matchers.places.metrics.inputs import PlacesMetricInputs
 
 FEATURE_STAT_PREFIX = "MatchFeature."
 

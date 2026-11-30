@@ -8,8 +8,9 @@ from types import SimpleNamespace
 
 from overture_matchers.core import io
 from overture_matchers.metrics import MetricInputs
-from overture_matchers.places import metric_inputs, model_jar
-from overture_matchers.places.metrics import PlacesMetricInputs
+from overture_matchers.places import model_jar
+from overture_matchers.places.metrics import inputs as metric_inputs
+from overture_matchers.places.metrics.inputs import PlacesMetricInputs
 
 
 def _write_model_jar(path, features=("f",)):

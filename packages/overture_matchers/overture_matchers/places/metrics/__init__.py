@@ -5,18 +5,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING
 
 from pyspark.sql import functions as F
 
 from overture_matchers.metrics import (
     SHARED_METRICS,
-    MetricInputs,
     MetricRow,
     compute_percentage,
 )
-from overture_matchers.places.feature_drift import compute_feature_stats
+from overture_matchers.places.metrics.feature_drift import compute_feature_stats
+from overture_matchers.places.metrics.inputs import PlacesMetricInputs
 from overture_matchers.places.selection import (
     BASELINE_BASELINE,
     CANDIDATE,
@@ -27,30 +26,7 @@ from overture_matchers.places.selection import (
 if TYPE_CHECKING:
     from pyspark.sql import Column, DataFrame, Row
 
-
-@dataclass(frozen=True)
-class PlacesMetricInputs(MetricInputs):
-    """Everything a places metric can read.
-
-    The places fields are optional: a metric that needs a missing one has no rows.
-    """
-
-    blocking_pairs: DataFrame | None = None
-    scores: DataFrame | None = None
-    # A sample of ``scores`` that is small enough to profile feature by feature.
-    score_sample: DataFrame | None = None
-    feature_order: tuple[str, ...] = ()
-    reference_dataset: DataFrame | None = None
-
-    @classmethod
-    def from_shared_inputs(
-        cls, shared: MetricInputs, **places_fields: object
-    ) -> PlacesMetricInputs:
-        """Add the places fields to ``shared``. Fields passed here replace shared ones."""
-        shared_fields = {
-            field.name: getattr(shared, field.name) for field in fields(shared)
-        }
-        return cls(**(shared_fields | places_fields))
+    from overture_matchers.metrics import MetricInputs
 
 
 PlacesMetric = Callable[[PlacesMetricInputs], list[MetricRow]]
