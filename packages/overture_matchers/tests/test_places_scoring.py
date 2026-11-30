@@ -535,6 +535,21 @@ def test_token_similarity_claims_each_token_once():
     assert similarity.compute_website_path_similarity(None, ["x.com"]) == -1.0
 
 
+MATCHES_COLUMN_TYPES = {
+    "id": "string",
+    "record_type": "string",
+    "base_id": "string",
+    "base_record_type": "string",
+    "composite_score": "double",
+    "match_type": "string",
+    "match_sub_type": "string",
+    "cluster_id": "string",
+    "base_active": "int",
+    "provider": "string",
+    "base_provider": "string",
+}
+
+
 def test_matching_writes_checkpoints_and_matches_with_the_jar_engines(
     graph_session, scoring_jar, cache, tmp_path
 ):
@@ -571,6 +586,7 @@ def test_matching_writes_checkpoints_and_matches_with_the_jar_engines(
     assert {
         (row.id, row.base_id, row.match_sub_type) for row in out.matches.collect()
     } == expected
+    assert dict(out.matches.dtypes) == MATCHES_COLUMN_TYPES
     quiet = tmp_path / "quiet"
     quiet_out = job.matching(
         SetupOutput(candidates, baseline),
