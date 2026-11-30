@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from overture_core.uuids_sql import generate_uuid4_sql
 from pyspark.sql import functions as F
 
 from overture_matchers.clustering import (
@@ -165,7 +166,7 @@ def build_no_match_rows(candidates: DataFrame, accepted_pairs: DataFrame) -> Dat
         "base_provider": F.lit(None).cast("string"),
         "base_record_type": F.lit(None).cast("string"),
         "composite_score": F.lit(0.0),
-        "cluster_id": F.expr("uuid()"),
+        "cluster_id": F.expr(generate_uuid4_sql(engine="spark")),
         "match_type": F.lit(NO_MATCH),
         "match_sub_type": F.lit(NO_MATCH),
         "base_active": F.lit(1),
