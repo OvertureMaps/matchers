@@ -35,7 +35,7 @@ from overture_matchers.places.model import (
     predict_match_probability,
 )
 from overture_matchers.prematch import generate_history_pairs
-from overture_matchers.sketches import CountMinSketch
+from overture_matchers.sketches import CountMinSketch, murmur3_32
 
 FEATURES = ["name_tfidf", "name_similarity", "geo_distance"]
 NUM_DOCUMENTS = 100
@@ -149,6 +149,33 @@ def test_count_min_sketch_matches_the_jvm_estimate(model_jar):
     ]
     with pytest.raises(ValueError, match="version 2"):
         CountMinSketch(b"\x00\x00\x00\x02" + bytes(20))
+
+
+def test_name_tfidf_overlap_weights_shared_tokens_by_the_smaller_map(spark):
+    schema = "name_idf map<string,double>, base_name_idf map<string,double>"
+    rows = [
+        ({"a": 2.0, "b": 1.0, "c": 4.0}, {"a": 2.0, "z": 9.0}),
+        ({"a": 1.0}, {"b": 1.0}),
+        ({}, {"a": 1.0}),
+    ]
+    values = (
+        spark.createDataFrame(rows, schema)
+        .select(features.calculate_name_tfidf_overlap().alias("value"))
+        .collect()
+    )
+    assert [row.value for row in values] == [1.0, 0.0, 0.0]
+
+
+def test_murmur3_matches_spark_for_every_tail_length(spark):
+    words = ["abcd", "a", "ab", "abc", "é", "日本", "café", "日本語", "\U0001f600x"]
+    spark_hashes = (
+        spark.createDataFrame([(w,) for w in words], "word string")
+        .select(F.hash("word").alias("hash"))
+        .collect()
+    )
+    assert [murmur3_32(w.encode("utf-8"), 42) for w in words] == [
+        row.hash for row in spark_hashes
+    ]
 
 
 def test_model_rejects_an_unknown_blocking_feature(monkeypatch):
