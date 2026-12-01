@@ -42,7 +42,6 @@ PAIR_COLUMNS = (
     "website_domains",
     "website_urls",
 )
-# A record is unique by id and provider together.
 RECORD_KEY = ("id", "provider")
 SHUFFLE_PARTITIONS_CONF = "spark.sql.shuffle.partitions"
 DEFAULT_SHUFFLE_PARTITIONS = "1920"
