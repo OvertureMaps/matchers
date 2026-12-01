@@ -2,10 +2,19 @@
 # Copyright (c) 2026 by the Overture Maps Foundation
 """Read Spark count-min sketches from the model jar on Python workers.
 
-A count-min sketch is a compact table of counts that never undercounts.
-Spark's JVM writes these sketches as binary files. Python workers read them
-directly and reproduce Spark's hashing to get the same counts. Sketch lookups
-run in Python worker processes, which cannot call Spark's JVM CountMinSketch
+A count-min sketch gives a small, fast upper bound on how many times an item
+was seen. It can overcount a little, but it never undercounts. It uses a fixed
+small amount of memory no matter how many distinct items it counted.
+
+The ``name_tfidf`` blocking feature weights each shared name token by rarity
+(IDF). That weight needs the count of baseline names containing each token.
+Exact counts for every token in the baseline would be large. The model jar
+ships a sketch instead. Those approximate counts are what the model was trained
+with.
+
+Spark's JVM writes the sketch as a binary file. Python workers read that file
+directly and reproduce Spark's hashing to get the same counts. Lookups run in
+Python worker processes, which cannot call Spark's JVM ``CountMinSketch``
 class. The model jar ships no JVM sketch lookup to call instead.
 """
 
