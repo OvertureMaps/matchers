@@ -218,7 +218,8 @@ def test_get_blocking_pairs_keeps_close_similar_pairs_in_id_order(spark):
         compute_unit_idf,
         select_name_similarity_score,
     )
-    plan = out._jdf.queryExecution().sparkPlan().toString()
+    out.collect()
+    plan = out._jdf.queryExecution().executedPlan().toString()
     assert "DistanceJoin" in plan
     assert out.columns[:3] == ["base_id", "base_provider", "base_record_type"]
     assert out.columns[-len(PAIR_COLUMNS) :] == list(PAIR_COLUMNS)
