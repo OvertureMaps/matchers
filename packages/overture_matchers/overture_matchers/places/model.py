@@ -99,6 +99,7 @@ def load_xgboost_booster(jar_name: str, resource_path: str):
     import xgboost
 
     model_bytes = _read_jar_resource(resource_path, jar_name)
+    check_xgboost_version(model_bytes, xgboost.__version__)
     booster = xgboost.Booster({"nthread": 1})
     booster.load_model(bytearray(model_bytes))
     return booster

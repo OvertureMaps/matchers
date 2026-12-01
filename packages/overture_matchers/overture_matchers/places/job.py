@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import sys
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from overture_spark.job import SparkSedonaJob
 from pyspark import StorageLevel
@@ -131,7 +131,7 @@ def matching(
     normalized_jar = rewrite_s3_to_s3a(model_jar)
     spark.sparkContext.addFile(normalized_jar)
     model = PlacesModel.load(spark, normalized_jar)
-    jar_name = os.path.basename(urlparse(normalized_jar).path)
+    jar_name = os.path.basename(unquote(urlparse(normalized_jar).path))
     candidates_to_block = prepared.candidates.filter(F.col("base_ids").isNull()).drop(
         "base_ids"
     )
