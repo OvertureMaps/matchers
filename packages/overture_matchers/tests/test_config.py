@@ -43,13 +43,21 @@ def test_from_params_fills_defaults_and_parses_types():
             "input": {"place": "s3://b/in"},
             "previousMetricsPath": "s3://b/m",
             "modelJar": "s3://b/model.jar",
+            "modelTestsJar": "s3://b/model-tests.jar",
         }
     )
-    assert (s3.output_path, s3.input, s3.previous_metrics_path, s3.model_jar) == (
+    assert (
+        s3.output_path,
+        s3.input,
+        s3.previous_metrics_path,
+        s3.model_jar,
+        s3.model_tests_jar,
+    ) == (
         "s3a://b/run",
         {"place": ["s3a://b/in"]},
         "s3a://b/m",
         "s3a://b/model.jar",
+        "s3a://b/model-tests.jar",
     )
 
 

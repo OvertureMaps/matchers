@@ -14,6 +14,7 @@ from overture_matchers.metrics import MetricInputs
 from overture_matchers.places import model_jar
 
 if TYPE_CHECKING:
+    import zipfile
     from collections.abc import Callable
     from typing import TypeVar
 
@@ -89,25 +90,47 @@ def _try_load_optional_input(description: str, loader: Callable[[], T]) -> T | N
         return None
 
 
+def _read_reference_dataset(
+    spark: SparkSession, jar: zipfile.ZipFile, output_path: str
+) -> DataFrame | None:
+    return _try_load_optional_input(
+        "reference z-scores",
+        lambda: model_jar.read_reference_dataset(spark, jar, output_path),
+    )
+
+
 def _read_model_jar_inputs(
     spark: SparkSession, config: RunConfig
 ) -> tuple[tuple[str, ...], DataFrame | None]:
-    """Read the feature order and the reference dataset, opening the jar once."""
+    """Read the feature order and the reference dataset, opening each jar once.
+
+    The reference dataset comes from ``model_tests_jar`` when it is set, and from
+    ``model_jar`` otherwise.
+    """
     jar = _try_load_optional_input(
         "feature stats", lambda: model_jar.open_model_jar(spark, config.model_jar)
     )
     if jar is None:
         return (), None
+    reference_dataset = None
     with jar:
         feature_order = _try_load_optional_input(
             "feature stats", lambda: model_jar.read_feature_order(jar)
         )
-        reference_dataset = _try_load_optional_input(
+        if feature_order and config.model_tests_jar is None:
+            reference_dataset = _read_reference_dataset(spark, jar, config.output_path)
+    if feature_order and config.model_tests_jar is not None:
+        tests_jar = _try_load_optional_input(
             "reference z-scores",
-            lambda: model_jar.read_reference_dataset(spark, jar, config.output_path),
+            lambda: model_jar.open_model_jar(spark, config.model_tests_jar),
         )
-    if reference_dataset is None:
-        logger.warning("The model jar has no reference dataset; skipping z-scores")
+        if tests_jar is not None:
+            with tests_jar:
+                reference_dataset = _read_reference_dataset(
+                    spark, tests_jar, config.output_path
+                )
+    if feature_order and reference_dataset is None:
+        logger.warning("Found no reference dataset; skipping reference z-scores")
     return feature_order or (), reference_dataset
 
 

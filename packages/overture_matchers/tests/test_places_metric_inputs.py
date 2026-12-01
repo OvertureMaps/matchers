@@ -21,6 +21,13 @@ def _write_model_jar(path, features=("f",)):
     return str(path)
 
 
+def _write_model_tests_jar(spark, path, scratch):
+    spark.createDataFrame([(1.0,)], "f double").coalesce(1).write.parquet(str(scratch))
+    with zipfile.ZipFile(path, "w") as jar_file:
+        jar_file.write(next(scratch.glob("*.parquet")), model_jar.REFERENCE_RESOURCE)
+    return str(path)
+
+
 SHARED = MetricInputs(None, None, None, None, None, None, "acme")
 
 
@@ -35,6 +42,9 @@ def test_loads_what_the_run_folder_has(spark, tmp_path, monkeypatch):
     config = SimpleNamespace(
         output_path=run,
         model_jar=_write_model_jar(tmp_path / "model.jar"),
+        model_tests_jar=_write_model_tests_jar(
+            spark, tmp_path / "model-tests.jar", tmp_path / "reference"
+        ),
         previous_metrics_path=str(previous_metrics),
     )
     # One file is enough to reach the target.
@@ -42,7 +52,7 @@ def test_loads_what_the_run_folder_has(spark, tmp_path, monkeypatch):
     found = metric_inputs.load_places_metric_inputs(spark, config, "place", SHARED)
     assert found.provider == "acme"
     assert found.blocking_pairs is None
-    assert found.reference_dataset is None
+    assert found.reference_dataset.count() == 1
     assert found.scores.count() == 4
     assert len(found.score_sample.inputFiles()) == 1
     assert found.feature_order == ("f",)
@@ -53,6 +63,7 @@ def test_skips_the_model_jar_without_scores(spark, tmp_path):
     config = SimpleNamespace(
         output_path=str(tmp_path / "run"),
         model_jar=_write_model_jar(tmp_path / "model.jar"),
+        model_tests_jar=None,
         previous_metrics_path=None,
     )
     found = metric_inputs.load_places_metric_inputs(spark, config, "place", SHARED)

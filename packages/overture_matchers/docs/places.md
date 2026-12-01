@@ -35,12 +35,12 @@ flowchart LR
 
 ## Optional metrics inputs
 
-The `metrics` stage also reads these inputs when a run has them. When one is missing or fails to load, the stage logs a warning and skips the metrics that need it. The stage reads the feature order and the reference dataset from `modelJar` only when the run has `scores/`.
+The `metrics` stage also reads these inputs when a run has them. When one is missing or fails to load, the stage logs a warning and skips the metrics that need it. The stage reads the model jars only when the run has `scores/`.
 
 | Input | Read from | Feeds |
 | --- | --- | --- |
 | `blocking_pairs` | `blocking/` in the run folder | Blocking metrics, and the relative match rate |
 | `scores` | `scores/` in the run folder | Score metrics, and a sample of about 200 MB for the feature stats |
 | Feature order | `modelJar` | Feature stats |
-| Reference dataset | `modelJar`, copied to `places_matcher_model/` in the run folder | Feature drift against the model's reference data |
+| Reference dataset | `modelTestsJar`, or `modelJar` when that param is unset. Copied to `places_matcher_model/` in the run folder | Feature drift against the model's reference data |
 | Previous metrics | `previousMetricsPath` | Feature drift against a previous run |

@@ -32,6 +32,7 @@ _PARAM_FIELDS = {
     "embeddingsCacheTable": "embeddings_cache_table",
     "previousMetricsPath": "previous_metrics_path",
     "modelJar": "model_jar",
+    "modelTestsJar": "model_tests_jar",
     "blockingResolution": "blocking_resolution",
 }
 _REQUIRED = ("output_path", "input", "baseline", "provider")
@@ -117,6 +118,8 @@ class RunConfig:
             ``provider`` column, such as a Places release. Places only.
         match_history: Whether candidates with history matches skip scoring.
         model_jar: The ``places-matcher-model`` jar. Only places reads it.
+        model_tests_jar: The model's ``-tests`` jar, which holds its reference
+            dataset. Only places metrics read it.
         blocking_resolution: Quadkey zoom (1 to 23) for ``blocking_keys`` and
             ``signature`` in places setup. Places defaults to 16 when unset.
     """
@@ -131,6 +134,7 @@ class RunConfig:
     embeddings_cache_table: str | None = None
     previous_metrics_path: str | None = None
     model_jar: str | None = None
+    model_tests_jar: str | None = None
     blocking_resolution: int | None = None
 
     @classmethod
@@ -148,7 +152,7 @@ class RunConfig:
         if missing:
             raise ValueError(f"missing required params: {missing}")
         values["output_path"] = rewrite_s3_to_s3a(values["output_path"].rstrip("/"))
-        for field in ("previous_metrics_path", "model_jar"):
+        for field in ("previous_metrics_path", "model_jar", "model_tests_jar"):
             if field in values:
                 values[field] = rewrite_s3_to_s3a(values[field])
         for field in _BOOLS:
