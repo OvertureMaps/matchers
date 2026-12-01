@@ -34,7 +34,8 @@ def register_text_udfs(spark: SparkSession) -> None:
     spark.udf.registerJavaFunction(
         _TOKENIZE_TEXT_UDF, f"{udfs}.TokenizeTextUdf", ArrayType(StringType(), False)
     )
-    jvm = spark.sparkContext._jvm
+    # The text UDFs and their filter resource live in the model jar.
+    jvm = spark.sparkContext._jvm  # noqa: SLF001
     bloom_class = jvm.org.apache.spark.util.Utils.classForName(
         _BLOOM_FEATURES_CLASS, True, False
     )
@@ -48,7 +49,9 @@ def register_text_udfs(spark: SparkSession) -> None:
     finally:
         stream.close()
     jvm.org.overturemaps.places.features.BloomFeatures.registerCoreword(
-        spark._jsparkSession, _STRIP_BACKGROUND_TOKENS_UDF, filter_bytes
+        spark._jsparkSession,  # noqa: SLF001
+        _STRIP_BACKGROUND_TOKENS_UDF,
+        filter_bytes,
     )
 
 

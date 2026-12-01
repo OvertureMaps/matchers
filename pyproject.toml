@@ -19,11 +19,12 @@ extend-select = [
     "B",  # flake8-bugbear
     "UP", # pyupgrade
     "D",  # pydocstyle
+    "SLF", # private member access, such as PySpark's _jvm
 ]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**" = ["D", "F403"]
+"**/tests/**" = ["D", "F403", "SLF001"]
 "**/conftest.py" = ["F401"]  # pytest finds fixtures through these imports, and ruff cannot see that they are used.

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from overture_spark.job import SparkSedonaJob
 from pyspark import StorageLevel
 
+from overture_matchers import ids
 from overture_matchers.core import io
 from overture_matchers.core.config import RunConfig
 from overture_matchers.core.libpostal import ship_libpostal_data_to_workers
@@ -25,6 +26,16 @@ from overture_matchers.core.stages import (
     SetupOutput,
     run_stage,
 )
+from overture_matchers.metrics import (
+    MetricInputs,
+    build_metrics_dataframe,
+    compute_metrics,
+)
+from overture_matchers.places.metrics import METRICS
+from overture_matchers.places.metrics.inputs import (
+    PlacesMetricInputs,
+    load_places_metric_inputs,
+)
 from overture_matchers.places.prepare import (
     BLOCKING_RESOLUTION,
     add_base_ids,
@@ -36,11 +47,15 @@ from overture_matchers.places.runtime import (
     bind_jvm_text_functions,
     register_text_udfs,
 )
+from overture_matchers.places.selection import select_best_matches_and_fallout
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pyspark.sql import SparkSession
 
 FEATURE_TYPE = "place"
+THEME = "places"
 # GraphFrames build. Its jar also carries the Python API.
 PACKAGES = ("graphframes:graphframes:0.8.3-spark3.4-s_2.12",)
 
@@ -100,20 +115,52 @@ def assign_ids(
     raw: RawInputs,
     prepared: SetupOutput,
     matched: MatchingOutput,
-    output_path: str | None = None,
+    provider: str,
+    output_path: str,
 ) -> AssignIdsOutput:
-    """Pick cluster winners and assign GERS IDs."""
-    raise NotImplementedError("places assign_ids is not ported yet")
+    """Select the best match in each cluster and assign GERS IDs."""
+    selected_matches, fallout = select_best_matches_and_fallout(
+        matched.matches, prepared.baseline
+    )
+    final = ids.assign_ids(
+        raw.candidates,
+        selected_matches,
+        provider,
+        FEATURE_TYPE,
+        output_path,
+    )
+    return AssignIdsOutput(final, fallout)
 
 
 def metrics(
     raw: RawInputs,
     prepared: SetupOutput,
     matched: MatchingOutput,
-    ids: AssignIdsOutput,
+    assigned: AssignIdsOutput,
+    provider: str,
+    add_places_inputs: Callable[
+        [MetricInputs], PlacesMetricInputs
+    ] = PlacesMetricInputs.from_shared_inputs,
 ) -> MetricsOutput:
-    """Count matches and churn."""
-    raise NotImplementedError("places metrics is not ported yet")
+    """Count matches and churn.
+
+    ``add_places_inputs`` adds the optional inputs that this run has. It is called
+    only when the stage runs.
+    """
+    shared = MetricInputs(
+        raw.candidates,
+        raw.baseline,
+        prepared.candidates,
+        prepared.baseline,
+        matched.matches,
+        assigned.final,
+        provider,
+    )
+    rows = compute_metrics(add_places_inputs(shared), METRICS)
+    spark = raw.candidates.sparkSession
+    return MetricsOutput(
+        build_metrics_dataframe(spark, rows, THEME, FEATURE_TYPE, provider)
+    )
 
 
 def run(spark: SparkSession, config: RunConfig) -> None:
@@ -142,7 +189,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
     matched = run_stage(
         spark, config, FEATURE_TYPE, matching, prepared, output_path=config.output_path
     )
-    ids = run_stage(
+    assigned = run_stage(
         spark,
         config,
         FEATURE_TYPE,
@@ -150,9 +197,25 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         raw,
         prepared,
         matched,
+        config.provider,
         output_path=config.output_path,
     )
-    run_stage(spark, config, FEATURE_TYPE, metrics, raw, prepared, matched, ids)
+    # Metrics reads the written outputs, so the selection caches are no longer needed.
+    spark.catalog.clearCache()
+    run_stage(
+        spark,
+        config,
+        FEATURE_TYPE,
+        metrics,
+        raw,
+        prepared,
+        matched,
+        assigned,
+        config.provider,
+        add_places_inputs=lambda shared: load_places_metric_inputs(
+            spark, config, FEATURE_TYPE, shared
+        ),
+    )
 
 
 class PlacesMatchingJob(SparkSedonaJob):

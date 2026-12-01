@@ -19,7 +19,8 @@ classifiers = [
 ]
 # AWS Glue provides Spark and Sedona at runtime, so both stay dev dependencies.
 dependencies = [
-    "overture-spark>=1.0.0",
+    "overture-core>=1.15.0",
+    "overture-spark>=1.1.0",
     "phonenumbers>=9.0.43",
 ]
 

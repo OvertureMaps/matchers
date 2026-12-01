@@ -32,6 +32,7 @@ _PARAM_FIELDS = {
     "embeddingsCacheTable": "embeddings_cache_table",
     "previousMetricsPath": "previous_metrics_path",
     "modelJar": "model_jar",
+    "modelTestsJar": "model_tests_jar",
     "blockingResolution": "blocking_resolution",
 }
 _REQUIRED = ("output_path", "input", "baseline", "provider")
@@ -68,7 +69,8 @@ def _sedona_version(spark: SparkSession) -> str | None:
     The jar is read first because address parsing runs there, and Glue loads
     the jar and the Python package separately.
     """
-    jvm = spark.sparkContext._jvm
+    # The jar version is only visible from the JVM.
+    jvm = spark.sparkContext._jvm  # noqa: SLF001
     loader = jvm.java.lang.Thread.currentThread().getContextClassLoader()
     with contextlib.suppress(Py4JJavaError):
         jar = jvm.java.lang.Class.forName(
@@ -107,8 +109,6 @@ def _parse_path_map(param: str, value: Any) -> dict[str, list[str]]:
     return path_map
 
 
-# TODO: Split theme-specific fields out of this shared RunConfig once the other
-# themes land, so unrelated runs do not carry null fields in config.json.
 @dataclass(frozen=True)
 class RunConfig:
     """Settings for one matching run.
@@ -118,6 +118,8 @@ class RunConfig:
             ``provider`` column, such as a Places release. Places only.
         match_history: Whether candidates with history matches skip scoring.
         model_jar: The ``places-matcher-model`` jar. Only places reads it.
+        model_tests_jar: The model's ``-tests`` jar, which holds its reference
+            dataset. Only places metrics read it.
         blocking_resolution: Quadkey zoom (1 to 23) for ``blocking_keys`` and
             ``signature`` in places setup. Places defaults to 16 when unset.
     """
@@ -132,6 +134,7 @@ class RunConfig:
     embeddings_cache_table: str | None = None
     previous_metrics_path: str | None = None
     model_jar: str | None = None
+    model_tests_jar: str | None = None
     blocking_resolution: int | None = None
 
     @classmethod
@@ -149,7 +152,7 @@ class RunConfig:
         if missing:
             raise ValueError(f"missing required params: {missing}")
         values["output_path"] = rewrite_s3_to_s3a(values["output_path"].rstrip("/"))
-        for field in ("previous_metrics_path", "model_jar"):
+        for field in ("previous_metrics_path", "model_jar", "model_tests_jar"):
             if field in values:
                 values[field] = rewrite_s3_to_s3a(values[field])
         for field in _BOOLS:
