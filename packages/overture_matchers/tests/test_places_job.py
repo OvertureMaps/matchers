@@ -274,3 +274,8 @@ def test_assign_ids_and_metrics_stages(spark, tmp_path):
     }
     assert rows[("MatchGERSIdUniquenessCheck", "")] == 1.0
     assert rows[("MatchScoreDistribution", "clear_match")] == 1
+
+
+def test_get_jar_file_name_decodes_uris_but_not_plain_paths():
+    assert job.get_jar_file_name("s3a://b/dir/places%20model.jar") == "places model.jar"
+    assert job.get_jar_file_name("/tmp/places%20model.jar") == "places%20model.jar"

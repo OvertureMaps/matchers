@@ -284,10 +284,14 @@ def test_get_blocking_pairs_keeps_pairs_with_null_providers(spark):
     assert [(row.id, row.base_id) for row in out.collect()] == [("a", "b")]
 
 
-def test_set_default_shuffle_partitions_keeps_an_explicit_setting(spark):
-    before = spark.conf.get(SHUFFLE_PARTITIONS_CONF)
-    set_default_shuffle_partitions(spark)
-    assert spark.conf.get(SHUFFLE_PARTITIONS_CONF) == before
+def test_set_default_shuffle_partitions_applies_only_when_unset(spark):
+    session = spark.newSession()
+    session.conf.unset(SHUFFLE_PARTITIONS_CONF)
+    set_default_shuffle_partitions(session)
+    assert session.conf.get(SHUFFLE_PARTITIONS_CONF) == "1920"
+    session.conf.set(SHUFFLE_PARTITIONS_CONF, "64")
+    set_default_shuffle_partitions(session)
+    assert session.conf.get(SHUFFLE_PARTITIONS_CONF) == "64"
 
 
 def test_matching_writes_blocking_with_the_jar_engines(spark, model_jar, tmp_path):

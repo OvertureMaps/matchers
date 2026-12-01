@@ -120,6 +120,13 @@ def setup(
     return SetupOutput(candidates, baseline)
 
 
+def get_jar_file_name(jar: str) -> str:
+    """Return the file name Spark ships ``jar`` under, decoding only URIs."""
+    parsed = urlparse(jar)
+    path = unquote(parsed.path) if parsed.scheme else jar
+    return os.path.basename(path)
+
+
 def matching(
     prepared: SetupOutput, model_jar: str, output_path: str | None = None
 ) -> MatchingOutput:
@@ -136,7 +143,7 @@ def matching(
     normalized_jar = rewrite_s3_to_s3a(model_jar)
     spark.sparkContext.addFile(normalized_jar)
     model = PlacesModel.load(spark, normalized_jar)
-    jar_name = os.path.basename(unquote(urlparse(normalized_jar).path))
+    jar_name = get_jar_file_name(normalized_jar)
     candidates_to_block = prepared.candidates.filter(F.col("base_ids").isNull()).drop(
         "base_ids"
     )

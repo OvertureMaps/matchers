@@ -56,7 +56,8 @@ SPATIAL_JOIN_CONF = {
 
 def set_default_shuffle_partitions(spark: SparkSession) -> None:
     """Set ``spark.sql.shuffle.partitions`` to 1,920 unless the session sets it."""
-    if not spark.sparkContext.getConf().contains(SHUFFLE_PARTITIONS_CONF):
+    session_conf = spark._jsparkSession.sessionState().conf()  # noqa: SLF001
+    if not session_conf.contains(SHUFFLE_PARTITIONS_CONF):
         spark.conf.set(SHUFFLE_PARTITIONS_CONF, DEFAULT_SHUFFLE_PARTITIONS)
 
 
