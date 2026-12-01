@@ -16,8 +16,6 @@ from pyspark.sql import functions as F
 GEO_DISTANCE = "geo_distance"
 NAME_IDF = "name_idf"
 _UNAVAILABLE = -1.0
-# Phone numbers of unknown country match on this many trailing digits.
-_PHONE_SUFFIX_LENGTH = 6
 
 
 def calculate_name_similarity() -> Column:
@@ -46,6 +44,8 @@ def _calculate_equality_or_unavailable(
 
 def calculate_phone_number_similarity_availability() -> Column:
     """Compare full phone numbers, or compare their trailing digits when either country is missing."""
+    # Phone numbers of unknown country match on this many trailing digits.
+    suffix_length = 6
     left, right = F.col("normalized_phone"), F.col("base_normalized_phone")
     country_unknown = (
         F.col("country").isNull()
@@ -53,8 +53,8 @@ def calculate_phone_number_similarity_availability() -> Column:
         | (F.col("country") == "")
         | (F.col("base_country") == "")
     )
-    suffixes_match = left.substr(-_PHONE_SUFFIX_LENGTH, _PHONE_SUFFIX_LENGTH) == (
-        right.substr(-_PHONE_SUFFIX_LENGTH, _PHONE_SUFFIX_LENGTH)
+    suffixes_match = left.substr(-suffix_length, suffix_length) == (
+        right.substr(-suffix_length, suffix_length)
     )
     return _calculate_equality_or_unavailable(
         "normalized_phone",
