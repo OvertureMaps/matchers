@@ -4,8 +4,9 @@
 
 A count-min sketch is a compact table of counts that never undercounts.
 Spark's JVM writes these sketches as binary files. Python workers read them
-directly and reproduce Spark's hashing to get the same counts. Python workers
-cannot call Spark's JVM sketch, and the model jar has no sketch lookup to call.
+directly and reproduce Spark's hashing to get the same counts. Sketch lookups
+run in Python worker processes, which cannot call Spark's JVM CountMinSketch
+class. The model jar ships no JVM sketch lookup to call instead.
 """
 
 from __future__ import annotations
