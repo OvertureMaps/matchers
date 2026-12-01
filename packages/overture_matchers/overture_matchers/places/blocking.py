@@ -19,7 +19,7 @@ from overture_matchers.prematch import BASELINE, CANDIDATE
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pyspark.sql import Column, DataFrame
+    from pyspark.sql import Column, DataFrame, SparkSession
 
     from overture_matchers.places.model import PlacesModel
 
@@ -52,6 +52,12 @@ SPATIAL_JOIN_CONF = {
     "sedona.join.spatitionside": "right",
     "sedona.join.indexbuildside": "right",
 }
+
+
+def set_default_shuffle_partitions(spark: SparkSession) -> None:
+    """Set ``spark.sql.shuffle.partitions`` to 1,920 unless the session sets it."""
+    if not spark.sparkContext.getConf().contains(SHUFFLE_PARTITIONS_CONF):
+        spark.conf.set(SHUFFLE_PARTITIONS_CONF, DEFAULT_SHUFFLE_PARTITIONS)
 
 
 def _repartition_by_pair_key(df: DataFrame, num_partitions: int) -> DataFrame:
@@ -119,7 +125,6 @@ def prune_blocking_pairs(
     spatial_pairs: DataFrame,
     model: PlacesModel,
     score_pairs: Callable[[list[Column]], Column],
-    num_partitions: int,
 ) -> DataFrame:
     """Score spatial pairs and return the keys that meet the blocking threshold.
 
@@ -127,7 +132,6 @@ def prune_blocking_pairs(
         spatial_pairs: Spatial pairs from ``get_spatial_blocking_pairs``.
         model: Blocking model configuration (feature order and threshold).
         score_pairs: Function that scores each pair from its feature columns.
-        num_partitions: Number of output partitions.
 
     Returns:
         DataFrame of ``id``, ``provider``, ``base_id``, and ``base_provider``.
@@ -146,7 +150,7 @@ def prune_blocking_pairs(
     surviving_keys = scored_keys.filter(
         F.col("score") >= model.blocking_threshold
     ).drop("score")
-    return _repartition_by_pair_key(surviving_keys, num_partitions)
+    return surviving_keys
 
 
 def get_blocking_pairs(
@@ -172,9 +176,7 @@ def get_blocking_pairs(
         Checkpoint the result so blocking runs once.
     """
     spark = candidates.sparkSession
-    shuffle_partitions = int(
-        spark.conf.get(SHUFFLE_PARTITIONS_CONF, DEFAULT_SHUFFLE_PARTITIONS)
-    )
+    shuffle_partitions = int(spark.conf.get(SHUFFLE_PARTITIONS_CONF))
     record_columns = [*RECORD_KEY, *PAIR_COLUMNS]
     unioned = (
         candidates.select(*record_columns)
@@ -204,9 +206,7 @@ def get_blocking_pairs(
         model.blocking_radius_meters,
         spark.sparkContext.defaultParallelism * SPATIAL_PARTITIONS_PER_CORE,
     )
-    surviving_keys = prune_blocking_pairs(
-        spatial_pairs, model, score_pairs, shuffle_partitions
-    )
+    surviving_keys = prune_blocking_pairs(spatial_pairs, model, score_pairs)
 
     output_columns = [*RECORD_KEY, "record_type", *PAIR_COLUMNS]
     left, right = unioned.alias("left"), unioned.alias("right")
@@ -215,12 +215,12 @@ def get_blocking_pairs(
         .join(
             left,
             (F.col("left.id") == F.col("pairs.id"))
-            & (F.col("left.provider") == F.col("pairs.provider")),
+            & F.col("left.provider").eqNullSafe(F.col("pairs.provider")),
         )
         .join(
             right,
             (F.col("right.id") == F.col("pairs.base_id"))
-            & (F.col("right.provider") == F.col("pairs.base_provider")),
+            & F.col("right.provider").eqNullSafe(F.col("pairs.base_provider")),
         )
         .select(
             *[

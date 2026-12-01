@@ -24,7 +24,12 @@ from pyspark.sql import functions as F
 from overture_matchers.core import io as stage_io
 from overture_matchers.core.stages import SetupOutput
 from overture_matchers.places import features, job
-from overture_matchers.places.blocking import PAIR_COLUMNS, get_blocking_pairs
+from overture_matchers.places.blocking import (
+    PAIR_COLUMNS,
+    SHUFFLE_PARTITIONS_CONF,
+    get_blocking_pairs,
+    set_default_shuffle_partitions,
+)
 from overture_matchers.places.model import (
     BLOCKING_BOOSTER_RESOURCE,
     PlacesModel,
@@ -259,6 +264,30 @@ def test_get_blocking_pairs_keeps_close_similar_pairs_in_id_order(spark):
         ("a", "c"): ("baseline", "candidate"),
         ("b", "c"): ("candidate", "candidate"),
     }
+
+
+def test_get_blocking_pairs_keeps_pairs_with_null_providers(spark):
+    records = build_places_dataframe(
+        spark,
+        [
+            build_place_record("a", "blue cafe", 0.0, 0.0),
+            build_place_record("b", "blue cafe", 0.0, 0.001),
+        ],
+    ).withColumn("provider", F.lit(None).cast("string"))
+    out = get_blocking_pairs(
+        records,
+        records.limit(0),
+        PlacesModel.from_config(CONFIG),
+        compute_unit_idf,
+        select_name_similarity_score,
+    )
+    assert [(row.id, row.base_id) for row in out.collect()] == [("a", "b")]
+
+
+def test_set_default_shuffle_partitions_keeps_an_explicit_setting(spark):
+    before = spark.conf.get(SHUFFLE_PARTITIONS_CONF)
+    set_default_shuffle_partitions(spark)
+    assert spark.conf.get(SHUFFLE_PARTITIONS_CONF) == before
 
 
 def test_matching_writes_blocking_with_the_jar_engines(spark, model_jar, tmp_path):

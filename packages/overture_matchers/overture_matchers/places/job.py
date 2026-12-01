@@ -34,7 +34,11 @@ from overture_matchers.metrics import (
     build_metrics_dataframe,
     compute_metrics,
 )
-from overture_matchers.places.blocking import SPATIAL_JOIN_CONF, get_blocking_pairs
+from overture_matchers.places.blocking import (
+    SPATIAL_JOIN_CONF,
+    get_blocking_pairs,
+    set_default_shuffle_partitions,
+)
 from overture_matchers.places.metrics import METRICS
 from overture_matchers.places.metrics.inputs import (
     PlacesMetricInputs,
@@ -128,6 +132,7 @@ def matching(
         output_path: Run directory that receives the ``blocking`` checkpoint.
     """
     spark = prepared.candidates.sparkSession
+    set_default_shuffle_partitions(spark)
     normalized_jar = rewrite_s3_to_s3a(model_jar)
     spark.sparkContext.addFile(normalized_jar)
     model = PlacesModel.load(spark, normalized_jar)
