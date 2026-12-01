@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""String and token similarity for place-pair scoring.
+"""Compute string and token similarity metrics for place-pair scoring.
 
-Lengths, edit distances and prefixes count UTF-16 code units, as the model
-was served. Code points and UTF-16 units differ only on characters outside
+Lengths, edit distances, and prefixes count UTF-16 code units to match the
+served model. Code points and UTF-16 units only differ for characters outside
 the Basic Multilingual Plane, such as emoji.
 """
 
@@ -19,14 +19,14 @@ _INT_MASK = 0xFFFFFFFF
 
 
 def _to_utf16_code_units(text: str) -> str | list[int]:
-    """``text`` itself if it is all BMP, else its UTF-16 code units."""
+    """Return ``text`` unchanged if all characters are in the BMP, else its UTF-16 code units."""
     if text.isascii() or max(text) <= "\uffff":
         return text
     return memoryview(text.encode("utf-16-le")).cast("H").tolist()
 
 
 def _to_comparable_utf16_sequences(left: str, right: str) -> tuple[Sequence, Sequence]:
-    """Both strings as sequences of UTF-16 units of the same element type."""
+    """Convert both strings to UTF-16 sequences with matching element types."""
     left_units, right_units = _to_utf16_code_units(left), _to_utf16_code_units(right)
     if isinstance(left_units, str) and isinstance(right_units, str):
         return left_units, right_units
@@ -37,7 +37,10 @@ def _to_comparable_utf16_sequences(left: str, right: str) -> tuple[Sequence, Seq
 
 
 def compute_normalized_similarity(left: str | None, right: str | None) -> float:
-    """One minus the edit distance over the longer length. Null is empty; two empties give 1.0."""
+    """Compute normalized Levenshtein similarity between two strings.
+
+    Treats null as empty and returns 1.0 when both strings are empty.
+    """
     left_units, right_units = _to_comparable_utf16_sequences(left or "", right or "")
     longest = max(len(left_units), len(right_units))
     if longest == 0:
@@ -54,14 +57,14 @@ def _compute_shared_prefix_ratio(left_units: Sequence, right_units: Sequence) ->
 
 
 def get_string_prefix_score(left: str | None, right: str | None) -> float:
-    """Shared prefix length over the shorter length, or 0.0 if either is null or empty."""
+    """Return the shared prefix length divided by the shorter string's length, or 0.0 if either is empty."""
     if not left or not right:
         return 0.0
     return _compute_shared_prefix_ratio(*_to_comparable_utf16_sequences(left, right))
 
 
 def get_string_suffix_score(left: str | None, right: str | None) -> float:
-    """``get_string_prefix_score`` of the strings reversed by UTF-16 unit."""
+    """Return the shared suffix length divided by the shorter string's length, matching UTF-16 units in reverse."""
     if not left or not right:
         return 0.0
     left_units, right_units = _to_comparable_utf16_sequences(left, right)
@@ -77,9 +80,11 @@ def _are_tokens_similar(left_token: str | None, right_token: str | None) -> bool
 def compute_fuzzy_jaccard_similarity(
     left_tokens: list | None, right_tokens: list | None
 ) -> float:
-    """Jaccard over tokens, where each left token claims the first unclaimed similar right token.
+    """Compute fuzzy Jaccard similarity between two token lists.
 
-    Two empty lists give 1.0 and one empty list gives 0.0. Null is empty.
+    Each left token greedily matches the first unused similar token on the right.
+    Treats null as empty, returning 1.0 when both sides are empty and 0.0 when
+    only one is.
     """
     left, right = left_tokens or [], right_tokens or []
     if not left and not right:
@@ -101,9 +106,11 @@ def compute_fuzzy_jaccard_similarity(
 def compute_shared_token_ratio(
     left_tokens: list | None, right_tokens: list | None
 ) -> float:
-    """Distinct right tokens claimed by similar left tokens, over the shorter list's length.
+    """Return the fraction of matched tokens relative to the shorter token list.
 
-    A right token, once claimed, is skipped wherever it repeats. Null or empty gives 0.0.
+    Each left token greedily matches a similar right token, and each distinct
+    right token value can only be matched once. Returns 0.0 if either list is
+    null or empty.
     """
     if not left_tokens or not right_tokens:
         return 0.0
@@ -119,7 +126,7 @@ def compute_shared_token_ratio(
 
 
 def is_token_subset(left_tokens: list | None, right_tokens: list | None) -> bool:
-    """Whether every token of one side has a similar token on the other. Null or empty is False."""
+    """Return True if every token on either side has a similar token on the other, or False if either is empty."""
     if not left_tokens or not right_tokens:
         return False
 
@@ -145,11 +152,7 @@ def _compute_utf16_string_hash(text: str) -> int:
 
 
 def _get_hash_trie_sort_key(token: str) -> tuple[int, ...]:
-    """Sort key for a hash trie keyed on 5-bit chunks of an improved string hash.
-
-    The trie branches on the lowest chunk first and visits each level in chunk
-    order.
-    """
+    """Return the 5-bit-chunk sort key matching hash-trie iteration order for ``token``."""
     hash_value = _compute_utf16_string_hash(token)
     hash_value = (hash_value + (~(hash_value << 9) & _INT_MASK)) & _INT_MASK
     hash_value ^= hash_value >> 14
@@ -159,9 +162,10 @@ def _get_hash_trie_sort_key(token: str) -> tuple[int, ...]:
 
 
 def _order_distinct_tokens(tokens: Iterable[str]) -> list[str]:
-    """Distinct tokens in the iteration order the served model's sums use.
+    """Return distinct tokens in the iteration order used by the served model.
 
-    Up to four tokens keep insertion order. Larger sets follow hash trie order.
+    Preserves insertion order for up to four tokens and uses hash-trie order for
+    larger sets.
     """
     distinct = list(dict.fromkeys(tokens))
     return (
@@ -176,10 +180,11 @@ def get_tfidf_overlap(
     right_tokens: list | None,
     compute_idf: Callable[[str], float],
 ) -> float:
-    """Summed IDF of the shared distinct tokens over the smaller distinct count.
+    """Sum the IDF weights of shared distinct tokens, divided by the smaller set size.
 
-    The sum runs in ``_order_distinct_tokens``, so float rounding matches the
-    served model's. Null is empty, and an empty side gives 0.0.
+    Sums tokens in ``_order_distinct_tokens`` order so floating-point rounding
+    matches the served model. Treats null as empty and returns 0.0 if either
+    side is empty.
     """
     left_set = _order_distinct_tokens(
         token for token in left_tokens or () if token is not None
@@ -197,7 +202,7 @@ def compute_residual_idf_max(
     right_tokens: list | None,
     compute_idf: Callable[[str], float],
 ) -> float:
-    """Largest IDF among tokens with no similar token on the other side, or -1.0 if none."""
+    """Return the highest IDF among unmatched tokens on either side, or -1.0 if all tokens match."""
     left, right = left_tokens or [], right_tokens or []
     residual = {
         token
@@ -215,10 +220,11 @@ def compute_residual_idf_max(
 def compute_website_path_similarity(
     left_urls: list | None, right_urls: list | None
 ) -> float:
-    """Best path-segment Jaccard over same-host URL pairs, or -1.0 if no host is shared.
+    """Return the highest path-segment Jaccard similarity across URL pairs with the same host.
 
-    A URL's host is the text before its first ``/``, and its path is the set
-    of non-empty segments after it. Two empty paths give 1.0, one gives 0.0.
+    Splits each URL at its first ``/`` into a host and a set of non-empty path
+    segments. Returns 1.0 when both paths are empty, 0.0 when only one is empty,
+    and -1.0 when the two sides share no host.
     """
     if not left_urls or not right_urls:
         return -1.0

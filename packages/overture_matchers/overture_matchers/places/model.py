@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""Read places model settings from the model jar and bind worker engines.
+"""Read places model settings from the model jar and bind worker functions.
 
-The driver loads blocking settings once into ``PlacesModel``. Engine functions
-return ``Column`` callables or lookups that load the boosters and sketches once
-per worker process from the jar shipped via ``sc.addFile``.
+The driver loads blocking settings once into ``PlacesModel``. The binding
+functions return ``Column`` callables or lookups that load boosters and
+sketches once per worker process from the jar shipped via ``sc.addFile``.
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ class PlacesModel:
 
     @classmethod
     def load_from_jar(cls, jar: zipfile.ZipFile) -> PlacesModel:
-        """Read settings from an open jar and check its booster's XGBoost version."""
+        """Read blocking settings from an open jar and check the booster's XGBoost version."""
         import xgboost
 
         check_xgboost_version(jar.read(BLOCKING_BOOSTER_RESOURCE), xgboost.__version__)
@@ -142,7 +142,7 @@ def check_xgboost_version(model_bytes: bytes, installed_version: str) -> None:
 def load_count_min_sketch(
     jar_name: str, resource_path: str
 ) -> tuple[CountMinSketch, int]:
-    """Load the token sketch at ``resource_path`` and its document count from the jar."""
+    """Load a Count-Min Sketch and its document count from the shipped jar."""
     table = pq.read_table(io.BytesIO(_read_jar_resource(resource_path, jar_name)))
     row = table.to_pylist()[0]
     return CountMinSketch(row["cms_bytes"]), row["num_docs"]
@@ -171,7 +171,7 @@ def compute_name_idf(
 
 @cache
 def load_scoring_lookups(jar_name: str) -> features.PairwiseLookups:
-    """Load the token IDF lookups that pairwise features read from the jar."""
+    """Load the name and address token IDF lookups from the shipped jar."""
 
     def bind_token_idf(resource_path: str) -> Callable[[str], float]:
         return partial(
@@ -238,7 +238,7 @@ PROBABILITY = "probability"
 def predict_margin_and_probability(
     booster, feature_columns: Sequence[pd.Series]
 ) -> pd.DataFrame:
-    """Raw margin and positive-class probability for each row, widened to double."""
+    """Predict the raw margin and positive-class probability for each row as doubles."""
     import numpy as np
 
     matrix = _build_feature_matrix(feature_columns)
@@ -253,11 +253,11 @@ def predict_margin_and_probability(
 def bind_margin_and_probability_udf(
     jar_name: str, resource_path: str
 ) -> Callable[[list[Column]], Column]:
-    """Bind ``predict_margin_and_probability`` over feature columns, with the shipped booster.
+    """Bind ``predict_margin_and_probability`` as a pandas UDF using the shipped booster.
 
     Args:
         jar_name: File name of the shipped model jar.
-        resource_path: Booster path inside the jar.
+        resource_path: Path to the booster inside the jar.
     """
 
     def score_batch(*feature_columns: pd.Series) -> pd.DataFrame:

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""Tests for place-pair scoring features and scores on a tiny model.
+"""Test place-pair scoring features and model scoring on a tiny model.
 
-Scoring rules run with stand-in engines. The scoring jar fixture checks the
-real engines and the stage that binds them.
+Unit tests use stand-in callbacks, while the ``scoring_jar`` fixture tests
+the real worker engines and stage wiring.
 """
 
 import hashlib
@@ -67,7 +67,7 @@ def build_stand_in_unique_name_bin(name, latitude, longitude):
 
 @pytest.fixture(scope="module")
 def scoring_jar(spark, jar, tmp_path_factory):
-    """The blocking jar plus a scoring model, shipped to the workers."""
+    """Extend the blocking jar with a scoring model and ship it to Spark workers."""
     rng = np.random.default_rng(0)
     feature_matrix = rng.random((400, len(SCORING_FEATURES)))
     booster = train_xgboost_booster(

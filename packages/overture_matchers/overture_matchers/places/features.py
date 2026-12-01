@@ -2,11 +2,11 @@
 # Copyright (c) 2026 by the Overture Maps Foundation
 """Build place-pair features for blocking and scoring.
 
-Each feature reads the left side from a column's own name and the right side
-from ``base_<name>``. Blocking runs on every spatial pair, so its features use
-built-in expressions instead of Python UDFs. Scoring runs on far fewer pairs.
-Its cheap features are expressions too, and the string and token features come
-from one Python UDF so each pair crosses to Python once.
+Each feature reads the left side from its column name and the right side from
+``base_<name>``. Blocking runs on every spatial pair, so it uses built-in Spark
+expressions. Scoring runs on far fewer pairs: simple features still use Spark
+expressions, while string and token features run in a single Python UDF so each
+pair crosses the JVM boundary once.
 """
 
 from __future__ import annotations
@@ -111,7 +111,7 @@ FEATURE_INPUTS = {
 
 
 def calculate_phone_last_digits_match() -> Column:
-    """1.0 if the last four phone digits match, else 0.0. Null when either phone is missing."""
+    """Return 1.0 if the last four phone digits match, 0.0 if they differ, or null if either phone is missing."""
     left, right = F.col("normalized_phone"), F.col("base_normalized_phone")
     missing = left.isNull() | right.isNull() | (left == "") | (right == "")
     return F.when(missing, F.lit(None).cast("double")).otherwise(
@@ -120,7 +120,7 @@ def calculate_phone_last_digits_match() -> Column:
 
 
 def calculate_website_domain_match() -> Column:
-    """1 if the two sides share a website domain, 0 if not, -1 if either has none."""
+    """Return 1 if both places share a website domain, 0 if they do not, or -1 if either has none."""
     left, right = F.col("website_domains"), F.col("base_website_domains")
     missing = (
         left.isNull() | right.isNull() | (F.size(left) <= 0) | (F.size(right) <= 0)
@@ -133,7 +133,7 @@ def calculate_website_domain_match() -> Column:
 
 
 def calculate_geo_distance() -> Column:
-    """Great-circle distance between the two places in meters."""
+    """Return the great-circle distance between the two places in meters."""
     return F.expr(
         "ST_DistanceSphere(ST_Point(longitude, latitude), "
         "ST_Point(base_longitude, base_latitude))"
@@ -143,7 +143,7 @@ def calculate_geo_distance() -> Column:
 def calculate_unique_name_h3_cell_count_bin(
     compute_unique_name_bin: Callable[[Column, Column, Column], Column],
 ) -> Column:
-    """Larger H3 resolution-5 name-repetition bin (0, 1 or 2) across the two places."""
+    """Return the higher H3 resolution-5 name-frequency bin (0, 1, or 2) of the two places."""
     left_bin = compute_unique_name_bin(
         F.col("name"), F.col("latitude"), F.col("longitude")
     )
@@ -219,11 +219,11 @@ SCORING_FEATURES = {
 
 
 class PairwiseLookups(NamedTuple):
-    """Token weights the pairwise features read.
+    """Token IDF lookup functions used by pairwise scoring features.
 
     Attributes:
-        compute_name_idf: IDF of a name token.
-        compute_address_idf: IDF of an address token.
+        compute_name_idf: Return the IDF weight for a name token.
+        compute_address_idf: Return the IDF weight for an address token.
     """
 
     compute_name_idf: Callable[[str], float]
@@ -236,9 +236,9 @@ _INT8_SCALE = 1.0 / (127.0 * 127.0)
 def _compute_cosine_similarity(
     left_vector: bytes | None, right_vector: bytes | None
 ) -> float | None:
-    """Cosine of two int8 embeddings scaled to unit length.
+    """Compute the cosine similarity between two unit-scaled int8 embeddings.
 
-    None if either is missing or the lengths differ.
+    Returns None if either vector is missing or their lengths differ.
     """
     if not left_vector or not right_vector or len(left_vector) != len(right_vector):
         return None
@@ -252,7 +252,7 @@ def _compute_cosine_similarity(
 
 
 def _compute_pairwise_features_for_row(pair_row: Row, lookups: PairwiseLookups) -> dict:
-    """Every ``PAIRWISE_FEATURES`` value of ``pair_row``."""
+    """Compute all ``PAIRWISE_FEATURES`` values for one pair row."""
     compute_name_idf = lookups.compute_name_idf
     compute_address_idf = lookups.compute_address_idf
     name_similarity = similarity.compute_normalized_similarity(
@@ -347,13 +347,14 @@ def _compute_pairwise_features_for_row(pair_row: Row, lookups: PairwiseLookups) 
 
 
 def compute_pairwise_features(get_lookups: Callable[[], PairwiseLookups]) -> Column:
-    """Struct of every ``PAIRWISE_FEATURES`` field, from one Python UDF call per pair.
+    """Compute all ``PAIRWISE_FEATURES`` in a single Python UDF call per pair.
 
-    Reads ``PAIRWISE_INPUTS`` on both sides.
+    Reads ``PAIRWISE_INPUTS`` from both sides of the pair and returns a struct
+    column matching ``PAIRWISE_FEATURES``.
 
     Args:
-        get_lookups: Builds the lookups. It runs on the workers, once per pair,
-            so it should cache what it builds.
+        get_lookups: Return the token IDF lookups. Called on workers for each
+            pair, so it should cache its result.
     """
     inputs = F.struct(
         *PAIRWISE_INPUTS, *[f"base_{column_name}" for column_name in PAIRWISE_INPUTS]

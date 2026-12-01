@@ -146,7 +146,7 @@ def get_jar_file_name(jar: str) -> str:
 
 
 def build_places_pair_scorer(config: dict, jar_name: str) -> PlacesPairScorer:
-    """Build ``PlacesPairScorer`` from parsed scoring ``config`` and the shipped jar."""
+    """Build a ``PlacesPairScorer`` from the scoring config and shipped model jar."""
     return PlacesPairScorer.from_config(
         config,
         get_lookups=partial(load_scoring_lookups, jar_name),
@@ -160,10 +160,10 @@ def build_places_pair_scorer(config: dict, jar_name: str) -> PlacesPairScorer:
 def load_embeddings_cache(
     spark: SparkSession, scorer: PlacesPairScorer, table_name: str | None
 ) -> DataFrame | None:
-    """Load the embeddings cache ``table_name`` when ``scorer`` reads it, else return None.
+    """Load the embeddings cache table if ``scorer`` needs it, or return None.
 
     Raises:
-        ValueError: The scorer reads the cache, but ``table_name`` is None.
+        ValueError: If the scorer uses cosine features and ``table_name`` is None.
     """
     if not scorer.needs_embeddings:
         return None
@@ -178,16 +178,16 @@ def matching(
     output_path: str | None = None,
     embeddings_cache_table: str | None = None,
 ) -> MatchingOutput:
-    """Generate pairs, score them and cluster the matches.
+    """Generate candidate pairs, score them, and cluster the matches.
 
     Args:
-        prepared: Output of ``setup``.
-        model_jar: Path or URI of the ``places-matcher-model`` jar, shipped to
-            Python workers for the boosters and sketches.
-        output_path: Run directory that receives the ``blocking`` and
-            ``scores`` checkpoints.
-        embeddings_cache_table: Table of name and taxonomy embeddings. It is
-            resolved before blocking, and only if the model has a cosine feature.
+        prepared: Output from the ``setup`` stage.
+        model_jar: Path or URI to the ``places-matcher-model`` jar, shipped to
+            Python workers for its boosters and sketches.
+        output_path: Run directory where ``blocking`` and ``scores`` checkpoints
+            are written.
+        embeddings_cache_table: Table holding name and taxonomy embeddings.
+            Loaded before blocking, and only when the model uses cosine features.
     """
     spark = prepared.candidates.sparkSession
     normalized_jar = rewrite_s3_to_s3a(model_jar)

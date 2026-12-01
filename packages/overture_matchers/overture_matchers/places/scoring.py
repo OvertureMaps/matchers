@@ -2,11 +2,11 @@
 # Copyright (c) 2026 by the Overture Maps Foundation
 """Score blocking pairs with the places matcher model.
 
-Adds every scoring feature the model asks for, then the model's outputs as
-Spark ML vectors: ``features`` (the feature values, null as NaN),
-``rawPrediction`` (negated and raw margin) and ``probability`` (negative and
-positive class). ``prediction`` is 1 when the positive probability, which is
-also ``composite_score``, reaches the model threshold.
+Computes the scoring features the model expects and runs the booster to add
+Spark ML vector columns: ``features`` (feature values with nulls as NaN),
+``rawPrediction`` (``[-margin, margin]``), and ``probability``
+(``[1 - p, p]``). Sets ``composite_score`` to ``p`` and ``prediction`` to 1
+when ``p`` reaches the model threshold.
 """
 
 from __future__ import annotations
@@ -27,16 +27,17 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class PlacesPairScorer:
-    """The scoring model.
+    """Configuration and worker callbacks for scoring candidate place pairs.
 
     Attributes:
-        feature_order: Scoring features in model order.
-        prediction_threshold: Smallest probability that makes a pair a match.
-        get_lookups: Builds the pairwise features' lookups on a worker.
-        compute_unique_name_bin: Resolution-5 H3 name-repetition bin (0, 1 or 2)
-            for one side's name, latitude and longitude.
-        predict_scores: Struct of ``MARGIN`` and ``PROBABILITY`` from the
-            feature columns in model order.
+        feature_order: Feature names in the order the model expects.
+        prediction_threshold: Minimum probability for a pair to be predicted as
+            a match.
+        get_lookups: Return the token IDF lookups on workers.
+        compute_unique_name_bin: Return the H3 resolution-5 name-frequency bin
+            (0, 1, or 2) from a place's name, latitude, and longitude.
+        predict_scores: Return a struct of ``MARGIN`` and ``PROBABILITY`` given
+            the feature columns in ``feature_order``.
     """
 
     feature_order: tuple[str, ...]
@@ -53,11 +54,11 @@ class PlacesPairScorer:
         compute_unique_name_bin: Callable[[Column, Column, Column], Column],
         predict_scores: Callable[[list[Column]], Column],
     ) -> PlacesPairScorer:
-        """The scorer of the jar's parsed scoring config and the given engines.
+        """Build a scorer from parsed model config and worker callbacks.
 
         Raises:
-            ValueError: The feature order names a feature that ``features.py``
-                does not produce.
+            ValueError: If ``feature_order`` asks for a feature that
+                ``features.py`` does not define.
         """
         feature_order = tuple(config["feature_order"])
         unknown_features = [
@@ -80,7 +81,7 @@ class PlacesPairScorer:
 
     @property
     def needs_embeddings(self) -> bool:
-        """Whether a cosine feature reads the embeddings cache."""
+        """Return True if the model uses any embedding cosine similarity feature."""
         return not {
             features.NAME_COSINE_SIMILARITY,
             features.TAXONOMY_COSINE_SIMILARITY,
@@ -119,7 +120,7 @@ _EMBEDDINGS = (
 
 
 def _compute_text_hash(text: Column) -> Column:
-    """SHA-256 of ``text``, or null when it is null or blank."""
+    """Return the SHA-256 hex digest of ``text``, or null if it is null or blank."""
     return F.when(
         text.isNull() | (F.length(F.trim(text)) == 0), F.lit(None).cast("string")
     ).otherwise(F.sha2(text, 256))
@@ -128,10 +129,10 @@ def _compute_text_hash(text: Column) -> Column:
 def _attach_cached_embeddings(
     pairs: DataFrame, embeddings_cache: DataFrame | None, needs_embeddings: bool
 ) -> DataFrame:
-    """Add each side's name and taxonomy embedding from the cache.
+    """Join cached name and taxonomy embeddings onto both sides of each pair.
 
-    A text with no cache row gets a null embedding. Without ``needs_embeddings``
-    every embedding is null and the cache is never read.
+    Missing cache entries produce null embeddings. When ``needs_embeddings`` is
+    False, skip reading the cache and fill all embedding columns with nulls.
     """
     if not needs_embeddings:
         for vector_column, *_ in _EMBEDDINGS:
@@ -204,18 +205,18 @@ def score_pairs(
     scorer: PlacesPairScorer,
     embeddings_cache: DataFrame | None,
 ) -> DataFrame:
-    """Add the scoring features and the model's outputs to each pair.
+    """Compute scoring features and model predictions for each blocking pair.
 
     Args:
-        pairs: Blocking pairs.
-        scorer: The scoring model.
-        embeddings_cache: Name and taxonomy embedding cache. Read only when the
-            model uses a cosine feature.
+        pairs: Blocking pairs DataFrame.
+        scorer: Scoring model configuration and callbacks.
+        embeddings_cache: Cached name and taxonomy embeddings. Only read when
+            the model uses cosine features.
 
     Returns:
-        ``pairs`` with one column per scoring feature, then ``features``,
-        ``rawPrediction``, ``probability``, ``prediction`` (an int) and
-        ``composite_score`` (the match probability).
+        ``pairs`` with one column per scoring feature, followed by ``features``,
+        ``rawPrediction``, ``probability``, ``prediction`` (int), and
+        ``composite_score`` (match probability).
     """
     feature_order = scorer.feature_order
     pairwise_column = "_pairwise"

@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""Spark session setup for the places stages: registering the model jar's JVM UDFs.
+"""Register JVM UDFs from the model jar on the Spark session.
 
-The column logic in ``prepare`` and ``scoring`` takes its JVM-backed functions
-as arguments, so it runs without the jar. Everything that needs the jar on the
-Spark classpath lives here.
+The column logic in ``prepare`` and ``scoring`` takes these functions as
+arguments so tests can run without the jar. Everything that requires the jar
+on the Spark classpath lives here.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def register_text_udfs(spark: SparkSession) -> None:
 def register_unique_name_h3_bin_udf(
     spark: SparkSession, ge2_filter_bytes: bytes, ge10_filter_bytes: bytes
 ) -> None:
-    """Register the model jar's resolution-5 H3 name-repetition bin UDF."""
+    """Register the JVM UDF that bins how often a name repeats in an H3 cell."""
     # The unique-name Bloom filter UDF lives in the model jar.
     jvm = spark.sparkContext._jvm  # noqa: SLF001
     jvm.org.overturemaps.places.features.BloomFeatures.registerUniqueName(
@@ -74,7 +74,7 @@ def register_unique_name_h3_bin_udf(
 
 
 def bind_unique_name_h3_bin_udf() -> Callable[[Column, Column, Column], Column]:
-    """Bind the JVM UDF registered by ``register_unique_name_h3_bin_udf``."""
+    """Return a callable for the UDF registered by ``register_unique_name_h3_bin_udf``."""
     return lambda name, latitude, longitude: F.call_udf(
         _UNIQUE_NAME_H3_BIN_UDF, name, latitude, longitude
     )

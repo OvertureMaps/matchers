@@ -83,7 +83,7 @@ CONFIG = {
 
 
 def train_xgboost_booster(feature_matrix, labels):
-    """A tiny binary booster saved as JSON."""
+    """Train a tiny binary XGBoost booster and return it serialized as JSON."""
     booster = xgboost.train(
         {"objective": "binary:logistic", "max_depth": 2},
         xgboost.DMatrix(feature_matrix, label=labels),
@@ -94,7 +94,7 @@ def train_xgboost_booster(feature_matrix, labels):
 
 @pytest.fixture(scope="session")
 def jar(spark, tmp_path_factory):
-    """A jar holding a blocking booster that keeps pairs with similar names."""
+    """Build a model jar with a blocking booster that keeps pairs with similar names."""
     rng = np.random.default_rng(0)
     feature_matrix = rng.random((400, 3)) * [2.0, 1.0, 400.0]
     booster = train_xgboost_booster(
