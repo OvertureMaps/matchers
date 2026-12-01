@@ -67,7 +67,7 @@ def get_spatial_blocking_pairs(
     radius_meters: float,
     num_partitions: int,
 ) -> DataFrame:
-    """Pairs of records closer than ``radius_meters``, one per pair, in id order.
+    """Get pairs of records closer than ``radius_meters``, ordered by id.
 
     Keep the distance test in the form ``ST_DistanceSphere(a, b) < radius``:
     only then does Sedona plan a distance join instead of a cartesian product.
@@ -122,16 +122,16 @@ def prune_blocking_pairs(
     score_pairs: Callable[[list[Column]], Column],
     num_partitions: int,
 ) -> DataFrame:
-    """Keys of the pairs ``score_pairs`` puts at or above the model's threshold.
+    """Score spatial pairs and return the keys that meet the blocking threshold.
 
     Args:
-        spatial_pairs: Output of ``get_spatial_blocking_pairs``.
-        model: The model, whose feature order and threshold apply.
-        score_pairs: Blocking score from the feature columns in model order.
-        num_partitions: Partitions of the result.
+        spatial_pairs: Spatial pairs from ``get_spatial_blocking_pairs``.
+        model: Blocking model configuration (feature order and threshold).
+        score_pairs: Function that scores each pair from its feature columns.
+        num_partitions: Number of output partitions.
 
     Returns:
-        ``id``, ``provider``, ``base_id`` and ``base_provider``.
+        DataFrame of ``id``, ``provider``, ``base_id``, and ``base_provider``.
     """
     feature_columns: list[Column] = [
         features.BLOCKING_FEATURES[feature_name]()
@@ -157,20 +157,20 @@ def get_blocking_pairs(
     compute_name_idf: Callable[[Column], Column],
     score_pairs: Callable[[list[Column]], Column],
 ) -> DataFrame:
-    """Candidate pairs that pass blocking, with both sides' columns.
+    """Get candidate pairs that pass blocking, with columns from both sides.
 
     Args:
         candidates: Candidates without history matches, from setup.
-        baseline: The whole baseline, inactive records included.
-        model: The model.
-        compute_name_idf: Map of token to weight, from an array of name tokens.
-        score_pairs: Blocking score from the feature columns in model order.
+        baseline: Baseline records, including inactive ones.
+        model: Blocking model configuration.
+        compute_name_idf: Function mapping name tokens to IDF weights.
+        score_pairs: Function that scores each pair from its feature columns.
 
     Returns:
-        The right side's key, ``record_type`` and ``PAIR_COLUMNS``, each with
-        ``base_`` in front, then the same columns of the left side. The left
-        side is the smaller id. Each read reruns blocking, so callers
-        checkpoint the result.
+        DataFrame with ``base_``-prefixed columns for the right side followed
+        by the same columns for the left side (``id``, ``provider``,
+        ``record_type``, and ``PAIR_COLUMNS``), where ``id < base_id``.
+        Callers should checkpoint the result so blocking runs once.
     """
     spark = candidates.sparkSession
     shuffle_partitions = int(
