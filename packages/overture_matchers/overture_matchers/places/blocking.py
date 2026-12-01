@@ -47,12 +47,11 @@ RECORD_KEY = ("id", "provider")
 SHUFFLE_PARTITIONS_CONF = "spark.sql.shuffle.partitions"
 DEFAULT_SHUFFLE_PARTITIONS = "1920"
 SPATIAL_PARTITIONS_PER_CORE = 20
-# Session settings ``get_spatial_blocking_pairs`` needs. Sedona partitions and
-# indexes the right side, and adaptive execution would re-plan the join's partitions.
+# Session settings ``get_spatial_blocking_pairs`` needs so Sedona partitions
+# and indexes the unexpanded right side of the distance join.
 SPATIAL_JOIN_CONF = {
     "sedona.join.spatitionside": "right",
     "sedona.join.indexbuildside": "right",
-    "spark.sql.adaptive.enabled": "false",
 }
 
 

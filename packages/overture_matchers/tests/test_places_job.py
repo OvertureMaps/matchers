@@ -81,7 +81,7 @@ def test_job_writes_config_then_stops_at_first_stub(
     assert isinstance(result.exception, NotImplementedError)
     assert (tmp_path / "run" / "config.json").is_file()
     assert "/run/checkpoints/" in spark.sparkContext.getCheckpointDir()
-    assert spark.conf.get("spark.sql.adaptive.enabled") == "false"
+    assert {key: spark.conf.get(key) for key in SPATIAL_JOIN_CONF} == SPATIAL_JOIN_CONF
     assert "matching" in str(result.exception)
     assert not (tmp_path / "run" / "_completed_stages" / "matching").exists()
 
