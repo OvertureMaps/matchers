@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""Tests for history pairs and place blocking on a few rows and a tiny model.
+"""Test history pairs and place blocking on small inputs and a tiny model.
 
-Blocking rules run with stand-in engines. The jar fixture checks the real
-engines and the stage that binds them.
+Blocking tests use stand-in engines. The jar fixture tests the real engines
+and the stage that binds them.
 """
 
 import io
@@ -49,7 +49,7 @@ CONFIG = {
 
 @pytest.fixture(scope="module")
 def model_jar(spark, tmp_path_factory):
-    """A jar holding a blocking booster that keeps pairs with similar names."""
+    """Build a jar with a blocking booster that keeps pairs with similar names."""
     rng = np.random.default_rng(0)
     x = rng.random((400, 3)) * [2.0, 1.0, 400.0]
     y = (x[:, 1] > 0.5).astype(int)
@@ -83,7 +83,7 @@ def model_jar(spark, tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def shipped_jar_name(spark, model_jar):
-    """File name of the jar, shipped to the workers."""
+    """Ship the model jar to workers and return its file name."""
     spark.sparkContext.addFile(model_jar)
     return os.path.basename(model_jar)
 

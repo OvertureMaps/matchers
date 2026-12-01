@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""Place-pair features built from Spark expressions.
+"""Build place-pair features from Spark expressions.
 
-Each feature reads the two sides of a pair as columns: the left side under
-a column's own name and the right side under ``base_<name>``. Blocking runs
-on every spatial pair, so these stay built-in expressions, never Python UDFs.
+Each feature reads the left side from a column's own name and the right side
+from ``base_<name>``. Blocking runs on every spatial pair, so these use
+built-in expressions instead of Python UDFs.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ _PHONE_SUFFIX_LENGTH = 6
 
 
 def calculate_name_similarity() -> Column:
-    """One minus the edit distance over the longer length, with 1.0 for two empty names."""
+    """Return one minus edit distance over the longer length, or 1.0 for two empty names."""
     left = F.coalesce(F.col("name_clean"), F.lit(""))
     right = F.coalesce(F.col("base_name_clean"), F.lit(""))
     longest = F.greatest(F.length(left), F.length(right))
@@ -33,7 +33,7 @@ def calculate_name_similarity() -> Column:
 def _calculate_equality_or_unavailable(
     left_column: str, right_column: str, equality_condition: Column | None = None
 ) -> Column:
-    """1.0 or 0.0 for present values, -1.0 when either side is null or empty."""
+    """Return 1.0 or 0.0 for present values, and -1.0 when either side is null or empty."""
     left, right = F.col(left_column), F.col(right_column)
     unavailable = left.isNull() | right.isNull() | (left == "") | (right == "")
     same = equality_condition if equality_condition is not None else left == right
@@ -45,7 +45,7 @@ def _calculate_equality_or_unavailable(
 
 
 def calculate_phone_number_similarity_availability() -> Column:
-    """Phone match, from the whole number or, without both countries, its last digits."""
+    """Compare full phone numbers, or compare their trailing digits when either country is missing."""
     left, right = F.col("normalized_phone"), F.col("base_normalized_phone")
     country_unknown = (
         F.col("country").isNull()
@@ -64,14 +64,14 @@ def calculate_phone_number_similarity_availability() -> Column:
 
 
 def calculate_house_number_similarity_availability() -> Column:
-    """House number match."""
+    """Match house numbers."""
     return _calculate_equality_or_unavailable("house_number", "base_house_number")
 
 
 def calculate_name_tfidf_overlap() -> Column:
-    """IDF weight of the shared name tokens over the smaller token count.
+    """Return the IDF weight of shared name tokens over the smaller token count.
 
-    Reads the ``name_idf`` maps of both sides.
+    Reads the ``name_idf`` maps from both sides.
     """
     left, right = F.col(NAME_IDF), F.col(f"base_{NAME_IDF}")
     shared = F.array_intersect(F.map_keys(left), F.map_keys(right))

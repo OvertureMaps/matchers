@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""The places model: settings read from the model jar, and the engines workers run.
+"""Read places model settings from the model jar and bind worker engines.
 
-The driver reads the blocking settings once into ``PlacesModel``. The engine
-functions return ``Column`` callables that read the booster and the name
-sketch out of the jar ``sc.addFile`` shipped to workers, once per process.
+The driver loads blocking settings once into ``PlacesModel``. Engine functions
+return ``Column`` callables that load the booster and name sketch once per
+worker process from the jar shipped via ``sc.addFile``.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ NAME_SKETCH_RESOURCE = "config/places/cms-names.parquet"
 
 @dataclass(frozen=True)
 class PlacesModel:
-    """Settings of the model jar.
+    """Blocking settings read from the model jar.
 
     Attributes:
         blocking_features: Blocking features in booster order.
@@ -53,7 +53,7 @@ class PlacesModel:
 
     @classmethod
     def load(cls, spark: SparkSession, model_jar: str) -> PlacesModel:
-        """Read the settings from ``model_jar`` and check its booster's XGBoost version."""
+        """Read settings from ``model_jar`` and check its booster's XGBoost version."""
         import xgboost
 
         with open_model_jar(spark, model_jar) as jar:
@@ -64,7 +64,7 @@ class PlacesModel:
 
     @classmethod
     def from_config(cls, config: dict) -> PlacesModel:
-        """Settings from the jar's parsed blocking config.
+        """Build ``PlacesModel`` from the jar's parsed blocking config.
 
         Raises:
             ValueError: The blocking feature order names a feature that
@@ -95,7 +95,7 @@ def _read_jar_resource(resource_path: str, jar_name: str) -> bytes:
 
 @cache
 def load_xgboost_booster(jar_name: str, resource_path: str):
-    """The XGBoost booster stored at ``resource_path`` in the jar. It predicts on one thread."""
+    """Load the single-threaded XGBoost booster at ``resource_path`` in the jar."""
     import xgboost
 
     model_bytes = _read_jar_resource(resource_path, jar_name)
@@ -105,10 +105,10 @@ def load_xgboost_booster(jar_name: str, resource_path: str):
 
 
 def check_xgboost_version(model_bytes: bytes, installed_version: str) -> None:
-    """Raise unless ``installed_version`` XGBoost reads the JSON booster ``model_bytes`` as written.
+    """Verify that ``installed_version`` can read the JSON booster ``model_bytes``.
 
-    XGBoost reads models from older versions only. An older reader can misread
-    newer fields and silently shift every score.
+    XGBoost reads models from older versions only. Older readers can misread
+    newer fields and silently shift scores.
     """
     try:
         writer_version = tuple(json.loads(model_bytes)["version"][:2])
@@ -125,7 +125,7 @@ def check_xgboost_version(model_bytes: bytes, installed_version: str) -> None:
 
 @cache
 def load_name_idf_sketch(jar_name: str) -> tuple[CountMinSketch, int]:
-    """The name token sketch and the number of documents it counted."""
+    """Load the name token sketch and its document count from the jar."""
     table = pq.read_table(
         io.BytesIO(_read_jar_resource(NAME_SKETCH_RESOURCE, jar_name))
     )
@@ -136,7 +136,7 @@ def load_name_idf_sketch(jar_name: str) -> tuple[CountMinSketch, int]:
 def compute_name_idf(
     sketch: CountMinSketch, num_documents: int, tokens: list[str] | None
 ) -> dict[str, float]:
-    """Inverse document frequency of each distinct token. Null gives an empty map."""
+    """Compute inverse document frequency for each distinct token, or an empty map for null."""
     return {
         token: math.log(num_documents / max(1, sketch.estimate_count(token))) + 1.0
         for token in tokens or ()
@@ -145,7 +145,7 @@ def compute_name_idf(
 
 
 def bind_name_idf_udf(jar_name: str) -> Callable[[Column], Column]:
-    """Bind ``compute_name_idf`` over an array-of-string column with the shipped jar's sketch."""
+    """Bind ``compute_name_idf`` over a string-array column using the shipped jar's sketch."""
 
     def compute_idf_map(tokens: list[str] | None) -> dict[str, float]:
         return compute_name_idf(*load_name_idf_sketch(jar_name), tokens)
@@ -156,7 +156,7 @@ def bind_name_idf_udf(jar_name: str) -> Callable[[Column], Column]:
 def predict_match_probability(
     booster, feature_columns: Sequence[pd.Series]
 ) -> pd.Series:
-    """Probability of the positive class for each row. NaN means missing."""
+    """Predict the positive-class probability for each row, treating NaN as missing."""
     import numpy as np
 
     matrix = np.column_stack(feature_columns).astype(np.float32)

@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""Place blocking: spatial candidate pairs, filtered by the blocking model.
+"""Build spatial candidate pairs and filter them with the blocking model.
 
-Candidates without history are unioned with the whole baseline and joined with
-themselves within the model's radius. The blocking booster scores each pair
-on a few cheap features, and only pairs above its threshold go on to scoring.
+Union candidates without history with the whole baseline, then self-join within
+the model's radius. The blocking booster scores each pair on a few cheap
+features. Keep only pairs above its threshold for scoring.
 """
 
 from __future__ import annotations
@@ -68,9 +68,9 @@ def get_spatial_blocking_pairs(
 ) -> DataFrame:
     """Get pairs of records closer than ``radius_meters``, ordered by id.
 
-    Keep the distance test in the form ``ST_DistanceSphere(a, b) < radius``:
-    only then does Sedona plan a distance join instead of a cartesian product.
-    The session needs ``SPATIAL_JOIN_CONF``.
+    Keep the distance test as ``ST_DistanceSphere(a, b) < radius``. Otherwise
+    Sedona plans a cartesian product instead of a distance join. The session
+    needs ``SPATIAL_JOIN_CONF``.
 
     Args:
         records: Records with ``id``, ``provider``, ``longitude``, ``latitude``
@@ -80,9 +80,9 @@ def get_spatial_blocking_pairs(
         num_partitions: Partitions of the records going into the join.
 
     Returns:
-        ``id``, ``provider``, ``base_id`` and ``base_provider`` for the sides,
-        ``geo_distance``, and each carried column for the left side and as
-        ``base_<name>`` for the right.
+        DataFrame with ``id``, ``provider``, ``base_id``, ``base_provider``,
+        ``geo_distance``, and each carried column on the left and as
+        ``base_<name>`` on the right.
     """
     points = records.select(
         *RECORD_KEY,
@@ -169,7 +169,7 @@ def get_blocking_pairs(
         DataFrame with ``base_``-prefixed columns for the right side followed
         by the same columns for the left side (``id``, ``provider``,
         ``record_type``, and ``PAIR_COLUMNS``), where ``id < base_id``.
-        Callers should checkpoint the result so blocking runs once.
+        Checkpoint the result so blocking runs once.
     """
     spark = candidates.sparkSession
     shuffle_partitions = int(

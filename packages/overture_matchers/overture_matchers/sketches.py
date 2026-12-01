@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""Reader for the Spark count-min sketches stored in the model jar, usable from Python workers.
+"""Read Spark count-min sketches from the model jar on Python workers.
 
-A count-min sketch is a compact table of counts that never undercounts. Spark's
-JVM code wrote the sketches into the jar as binary files, and Python workers
-read them directly and reproduce Spark's hashing so they get the same answers
-the JVM does.
+A count-min sketch is a compact table of counts that never undercounts.
+Spark's JVM writes these sketches as binary files. Python workers read them
+directly and reproduce Spark's hashing to get the same counts.
 """
 
 from __future__ import annotations
@@ -32,10 +31,10 @@ def _to_signed_int32(x: int) -> int:
 
 
 def murmur3_32(data: bytes, seed: int) -> int:
-    """Spark's ``Murmur3_x86_32.hashUnsafeBytes``, as a signed 32-bit int.
+    """Compute Spark's ``Murmur3_x86_32.hashUnsafeBytes`` as a signed 32-bit int.
 
-    Spark hashes each tail byte as its own sign-extended block, which differs
-    from standard Murmur3, so ``mmh3`` gives other values.
+    Spark hashes each tail byte as its own sign-extended block. Standard Murmur3
+    and ``mmh3`` hash tail bytes differently and give different values.
     """
     seed &= _MASK
     aligned = len(data) - len(data) % 4
@@ -54,7 +53,7 @@ def murmur3_32(data: bytes, seed: int) -> int:
 
 
 class CountMinSketch:
-    """Read-only Spark ``CountMinSketch`` (version 1 binary format)."""
+    """Read-only Spark ``CountMinSketch`` in version 1 binary format."""
 
     def __init__(self, data: bytes):
         """Parse bytes written by ``CountMinSketch.writeTo``.
@@ -73,7 +72,7 @@ class CountMinSketch:
         self._table_start = struct.calcsize(">iqii") + 8 * self._depth
 
     def estimate_count(self, value: str) -> int:
-        """Upper bound of how many times ``value`` was added."""
+        """Return an upper bound on how many times ``value`` was added."""
         raw = value.encode("utf-8")
         hash1 = murmur3_32(raw, 0)
         hash2 = murmur3_32(raw, hash1)
