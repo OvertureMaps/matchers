@@ -64,30 +64,30 @@ wheels = [
 
 [[package]]
 name = "boto3"
-version = "1.44.15"
+version = "1.44.16"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "botocore" },
     { name = "jmespath" },
     { name = "s3transfer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/99/3d79148462a1164fce48a1df29c524123caa9b3f54aebea08ce653094483/boto3-1.44.15.tar.gz", hash = "sha256:578f6f3c6fa240ab822978e10824643407e18f5e8cd88d7dec0872fc37e9a5d9", size = 112733, upload-time = "2026-11-30T07:28:23.145Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ee/ab/62702a42f93a3b27b20139748b563b9c5e9a84c0301422882ffb0c27bd32/boto3-1.44.16.tar.gz", hash = "sha256:dcc1302ec6bc70d7f9dd48be522e7bce1be998d1257720d1f7e8ca97d6bdea73", size = 113630, upload-time = "2026-12-01T03:34:01.78Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f1/d8/638d3cb31dc039ecc9855d849bd0808c53f7f41b8ac93d48d553d594fa9c/boto3-1.44.15-py3-none-any.whl", hash = "sha256:1d8db9d5c4cd9a5efa7cf72ebf7652413dc2a84d46164a4e1a516618ed6fab40", size = 140173, upload-time = "2026-11-30T07:28:21.948Z" },
+    { url = "https://files.pythonhosted.org/packages/f4/42/bd676a98ef5605d59de27e75b716d62fe7989e8f3f55a23e332e186414a1/boto3-1.44.16-py3-none-any.whl", hash = "sha256:2cb7e76959733cdf5cc00feaf8de11c97d53e70a33bfdcb10f10ab46d9fa0a7b", size = 140590, upload-time = "2026-12-01T03:33:58.836Z" },
 ]
 
 [[package]]
 name = "botocore"
-version = "1.44.15"
+version = "1.44.16"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jmespath" },
     { name = "python-dateutil" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0f/3a/bdcfa24510e0928fd9cb154aadb85a113a80e3b66d537efe134ecf1e011e/botocore-1.44.15.tar.gz", hash = "sha256:60a9b482f0a4ba662fb9f33fd5ace3e59ef3ae6046fd6020250837554e3dbafa", size = 17526483, upload-time = "2026-11-30T07:28:18.817Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2e/fa/fac91f7eeb254fdbc9786d8594ac36a9165fd779624488d5d16d2b8ce17c/botocore-1.44.16.tar.gz", hash = "sha256:a3a74e509c939c9ccb4f9f21ac6492aece27700b41ff8eff7c82f49f9f7cff11", size = 17568968, upload-time = "2026-12-01T03:33:55.654Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8f/bd/54a671d6220b5a1f6b90380b3a5acad88c73ec964a9def72a0f0dae16107/botocore-1.44.15-py3-none-any.whl", hash = "sha256:60fb3d91996cce855ef9c5ae9615151cd4c674f12fae33ccc7cfe72b36abcb3d", size = 17233487, upload-time = "2026-11-30T07:28:14.29Z" },
+    { url = "https://files.pythonhosted.org/packages/b6/f2/7ef9121f54d1544549258736080f381ef427644b23ed5f4e945c12b073f2/botocore-1.44.16-py3-none-any.whl", hash = "sha256:ce4214fde5f76d3a154284cd9476c31cbaf36d744215bfde31b2b0a5fbcce385", size = 17277375, upload-time = "2026-12-01T03:33:50.211Z" },
 ]
 
 [[package]]
@@ -601,7 +601,7 @@ wheels = [
 
 [[package]]
 name = "overture-core"
-version = "2.0.1"
+version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "boto3" },
@@ -612,9 +612,9 @@ dependencies = [
     { name = "requests" },
     { name = "sqlglot" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a1/c1/e8dba3da47ec5c448f261a55c8fbe388e1b2c766b7c03922d3d7b95419d6/overture_core-2.0.1.tar.gz", hash = "sha256:0b59d2cc59d6a106ff14d9e927c78b9fbaf7447e9888a1512d5cd36058ccbe71", size = 319639, upload-time = "2026-11-30T15:01:42.973Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2a/f0/b6d349f2af579984457e229f2ce49a615e1c70d73dacfbcbdeadf15d973f/overture_core-2.1.0.tar.gz", hash = "sha256:8c82c5837b31a20e89955cfeada246a6f9d0991affae0c4e8c4853ebb0323857", size = 323933, upload-time = "2026-11-30T17:36:35.821Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5a/86/4bdfba846ccc46f32610cfd770cd6ae6a6bc6c5a219dcf6e385b5c42db1a/overture_core-2.0.1-py3-none-any.whl", hash = "sha256:9cec36e16cb2afda8090c05ac732aa07e6cfc4abe1399a9759cb4fbf7339bf78", size = 109676, upload-time = "2026-11-30T15:01:41.596Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/05/63a6956400f00ec58b72af660dd1f02a008defbcfe41bd32de100a7e7ca2/overture_core-2.1.0-py3-none-any.whl", hash = "sha256:75abcab3eed8588ee02e6bd91c272f583a774fc34dc2d4f0786020a59543dda7", size = 112102, upload-time = "2026-11-30T17:36:34.429Z" },
 ]
 
 [package.optional-dependencies]
@@ -665,14 +665,14 @@ wheels = [
 
 [[package]]
 name = "overture-spark"
-version = "1.3.1"
+version = "1.1.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "overture-core", extra = ["test-area"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/69/fa/132a58e0ebe3849aab81bfd0371fe5736cc81318e01b2b540ba0f5cc1e18/overture_spark-1.3.1.tar.gz", hash = "sha256:089f895168ca78f8f361546694720cbdb9f683b02f8a58e5cece84a6a6d69f13", size = 213962, upload-time = "2026-11-30T15:01:55.632Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/28/2a/0c6e232011044f00b3c455baf6365d6e9b9049dbb2caa002383a7a81ac14/overture_spark-1.1.2.tar.gz", hash = "sha256:020e416367f7ab493f01b2f98fcc23206f0f85ccbb759a8e985b04a5ec082b0e", size = 202037, upload-time = "2026-11-23T15:04:28.241Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b8/6c/9df349ad5ca404b525cd6116d05de7a4965a2af8f08807493646cdc48ead/overture_spark-1.3.1-py3-none-any.whl", hash = "sha256:8855099b651858e0e31d78a1542f3447e030d47f5efae47260eda9c091d82211", size = 26273, upload-time = "2026-11-30T15:01:54.619Z" },
+    { url = "https://files.pythonhosted.org/packages/c3/fa/1c48cc3214a0f3580c29e70e1da1ec66d73c28db2750f23e3e69e196acaf/overture_spark-1.1.2-py3-none-any.whl", hash = "sha256:9b7486fdc1504eb937f72fd7667e8954146aef47c9e12484683f1eff783156f9", size = 22625, upload-time = "2026-11-23T15:04:26.951Z" },
 ]
 
 [[package]]
@@ -740,11 +740,11 @@ wheels = [
 
 [[package]]
 name = "phonenumbers"
-version = "9.0.43"
+version = "9.0.44"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/0b/d5/b3ad857b2cdd09c806436b48d2c9afcdde2673475b1a894f74da0db32e75/phonenumbers-9.0.43.tar.gz", hash = "sha256:d4e508ab800c3e5ce219b14be339deb3d55a0ab81af82fea44749fcabd01e908", size = 2314544, upload-time = "2026-11-06T11:43:26.829Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ca/8e/ba0442ff8d93cc667c971fb592f5414a562481ff9d86855802719cbe7c00/phonenumbers-9.0.44.tar.gz", hash = "sha256:91f44c4085afcb86418b6339502a0957cd643238fad23dee314ea2008c0eaaa4", size = 2314610, upload-time = "2026-11-20T14:25:04.818Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1b/4c/b33a2189464f0f67215e9c8401cb2931ad3ab3f7c8060929f84fe4970544/phonenumbers-9.0.43-py2.py3-none-any.whl", hash = "sha256:349bc799f15e010e35bd2c7d28149950ae74479cb1e11fb054ed9a95ecb4b437", size = 2596726, upload-time = "2026-11-06T11:43:23.63Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/90/84558cf9f1be59a04f3e76788d65e2c68c980ac0895ec9438fae2ebf2c6c/phonenumbers-9.0.44-py2.py3-none-any.whl", hash = "sha256:8fddbbf98e6b7c4be02f96c132df6b9b1ff6a6976e6a338155bc79c04e5a509e", size = 2596212, upload-time = "2026-11-20T14:24:55.296Z" },
 ]
 
 [[package]]
@@ -1399,11 +1399,11 @@ wheels = [
 
 [[package]]
 name = "sqlglot"
-version = "30.35.0"
+version = "30.36.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e2/4d/4d544c0ecc71c6decd643297c9ca8150aaa3477e285ccc50bc7549b1eb04/sqlglot-30.35.0.tar.gz", hash = "sha256:cca0d94bd12026184b0ba9f0f9c78a34a932d730a598de7893de448debb0149d", size = 6295274, upload-time = "2026-11-24T20:15:24.424Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/33/21/69a2081c2d1d17c42d07f57eb9379b56ceef5e7a4787fcc4ac74b80c41cf/sqlglot-30.36.0.tar.gz", hash = "sha256:904a7bc3ec4219ca841f547a3544460e6137521195f5fc2b004217eb33f50a3e", size = 6317426, upload-time = "2026-12-01T11:29:46.976Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/13/4e/71e145862b2925aea5020d19fcf47a4a2683cf6a3ff5cdd1e296aad7e552/sqlglot-30.35.0-py3-none-any.whl", hash = "sha256:136757a9845f4225f25613b26fc4e778e679c7a40b15bcc9b84e61bfc50c6dd8", size = 846417, upload-time = "2026-11-24T20:15:22.11Z" },
+    { url = "https://files.pythonhosted.org/packages/92/93/d54a96d31796cbad880b77515561889a610f03c98141cf61d9d01a16dc40/sqlglot-30.36.0-py3-none-any.whl", hash = "sha256:836e1eb03e3f5f1d6eaf58e0e24707a6043b28206452d73b10b823bb5bd595c4", size = 858507, upload-time = "2026-12-01T11:29:45.475Z" },
 ]
 
 [[package]]
