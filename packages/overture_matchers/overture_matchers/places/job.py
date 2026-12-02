@@ -38,9 +38,9 @@ from overture_matchers.metrics import (
 )
 from overture_matchers.places import features
 from overture_matchers.places.blocking import (
+    SHUFFLE_PARTITIONS_CONF,
     SPATIAL_JOIN_CONF,
     get_blocking_pairs,
-    get_shuffle_partition_count,
     repartition_by_pair_key,
     set_default_shuffle_partitions,
 )
@@ -223,7 +223,7 @@ def matching(
     scores = io.checkpoint(
         repartition_by_pair_key(
             score_pairs(blocked_pairs, scorer, embeddings_cache),
-            get_shuffle_partition_count(spark),
+            int(spark.conf.get(SHUFFLE_PARTITIONS_CONF)),
         ),
         output_path,
         "scores",

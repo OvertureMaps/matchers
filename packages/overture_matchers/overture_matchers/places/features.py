@@ -3,10 +3,7 @@
 """Build place-pair features for blocking and scoring.
 
 Each feature reads the left side from its column name and the right side from
-``base_<name>``. Blocking runs on every spatial pair, so it uses built-in Spark
-expressions. Scoring runs on far fewer pairs: simple features still use Spark
-expressions, while string and token features run in a single Python UDF so each
-pair crosses the JVM boundary once.
+``base_<name>``.
 """
 
 from __future__ import annotations
