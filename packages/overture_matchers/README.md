@@ -21,6 +21,12 @@ PySpark and Sedona are not runtime dependencies, because Spark platforms provide
 uv add overture-matchers 'pyspark[sql]==3.5.4' apache-sedona==1.8.1
 ```
 
+The places job also needs NumPy and XGBoost, which the `places` extra installs:
+
+```sh
+uv add 'overture-matchers[places]'
+```
+
 Local Spark sessions also need Java 17.
 
 ## Run
@@ -63,6 +69,8 @@ stay accurate as modules grow. Technical detail goes in docs/, not here.
 | `core.local` | Running a job on a local Sedona session from a JSON params file. |
 | `ids` | Assigning GERS IDs to the selected matches. |
 | `metrics` | Run metrics every theme shares, and turning metrics into output rows. |
+| `prematch` | Pairs accepted before blocking and scoring, such as history matches. |
+| `sketches` | Readers for the Spark sketches that ship in a model jar. |
 | `places` | The places matcher. |
 
 `core` is the run plumbing every theme shares. Each theme has its own subpackage with a `job` module.
