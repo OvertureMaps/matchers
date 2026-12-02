@@ -19,7 +19,7 @@ from pyspark.ml.functions import array_to_vector
 from pyspark.sql import functions as F
 
 from overture_matchers.places import features
-from overture_matchers.places.model import MARGIN, PROBABILITY
+from overture_matchers.places.model import MARGIN_COLUMN, PROBABILITY_COLUMN
 
 if TYPE_CHECKING:
     from pyspark.sql import Column, DataFrame
@@ -36,8 +36,9 @@ class PlacesPairScorer:
         get_token_idf_lookups: Return the token IDF lookups on workers.
         compute_unique_name_bin: Return the H3 resolution-5 name-frequency bin
             (0, 1, or 2) from a place's name, latitude, and longitude.
-        predict_scores: Return a struct of ``MARGIN`` and ``PROBABILITY`` given
-            the feature columns in ``feature_order``.
+        predict_scores: Return a struct of ``MARGIN_COLUMN`` and
+            ``PROBABILITY_COLUMN`` given the feature columns in
+            ``feature_order``.
     """
 
     feature_order: tuple[str, ...]
@@ -90,7 +91,7 @@ class PlacesPairScorer:
 
         The scorer loads the embedding cache only when this is True.
         """
-        vector_columns = {vector_column for vector_column, *_ in _EMBEDDINGS}
+        vector_columns = {vector_column for vector_column, *_ in _EMBEDDING_SPECS}
         return any(
             column in vector_columns
             for feature in self.scoring_features
@@ -106,9 +107,9 @@ class PlacesPairScorer:
 
 
 # The cache row of an embedding: a SHA-256 of the normalized text, keyed by field type.
-CACHE_FIELD_TYPE = "field_type"
-CACHE_HASH = "input_hash"
-CACHE_VECTOR = "embedding"
+EMBEDDING_CACHE_FIELD_TYPE = "field_type"
+EMBEDDING_CACHE_HASH = "input_hash"
+EMBEDDING_CACHE_VECTOR = "embedding"
 
 
 def _normalize_name_for_hash(name: Column) -> Column:
@@ -120,7 +121,7 @@ def _normalize_taxonomy_for_hash(taxonomy: Column) -> Column:
 
 
 # Feature column, text column, cache field type and hash normalization.
-_EMBEDDINGS = (
+_EMBEDDING_SPECS = (
     ("name_vector", "name", "name", _normalize_name_for_hash),
     (
         "taxonomy_vector",
@@ -145,7 +146,7 @@ def _attach_cached_embeddings(
 
     Missing cache entries produce null embeddings.
     """
-    for vector_column, text_column, field_type, normalize_text in _EMBEDDINGS:
+    for vector_column, text_column, field_type, normalize_text in _EMBEDDING_SPECS:
         hash_columns = {
             side_prefix: f"_{side_prefix}{vector_column}_hash"
             for side_prefix in ("", "base_")
@@ -164,10 +165,10 @@ def _attach_cached_embeddings(
         # One vector per hash, so a cache holding a hash twice cannot duplicate
         # pairs. The smallest vector wins, so reruns agree.
         embeddings = (
-            embeddings_cache.filter(F.col(CACHE_FIELD_TYPE) == field_type)
+            embeddings_cache.filter(F.col(EMBEDDING_CACHE_FIELD_TYPE) == field_type)
             .select(
-                F.col(CACHE_HASH).cast("string").alias("hash"),
-                F.col(CACHE_VECTOR).cast("binary").alias("vector"),
+                F.col(EMBEDDING_CACHE_HASH).cast("string").alias("hash"),
+                F.col(EMBEDDING_CACHE_VECTOR).cast("binary").alias("vector"),
             )
             .join(needed_hashes, "hash")
             .groupBy("hash")
@@ -246,8 +247,8 @@ def score_pairs(
         *feature_columns,
     )
     output_column = "_model_output"
-    margin = F.col(f"{output_column}.{MARGIN}")
-    probability = F.col(f"{output_column}.{PROBABILITY}")
+    margin = F.col(f"{output_column}.{MARGIN_COLUMN}")
+    probability = F.col(f"{output_column}.{PROBABILITY_COLUMN}")
     nan = F.lit(float("nan"))
     feature_values = [
         F.coalesce(F.col(feature_name).cast("double"), nan)

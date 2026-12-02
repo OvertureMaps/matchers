@@ -29,11 +29,10 @@ from overture_matchers.places import similarity
 if TYPE_CHECKING:
     from pyspark.sql import Row
 
-# Supplied by the spatial join rather than computed from the two sides.
+# This column is supplied by the spatial join during blocking
 GEO_DISTANCE = "geo_distance"
+# Also supplied by blocking
 NAME_IDF = "name_idf"
-_UNAVAILABLE = -1.0
-_INT8_SCALE = 1.0 / (127.0 * 127.0)
 
 
 class TokenIdfLookups(NamedTuple):
@@ -129,11 +128,7 @@ def _calculate_equality_or_unavailable(
     left, right = F.col(left_column), F.col(right_column)
     unavailable = left.isNull() | right.isNull() | (left == "") | (right == "")
     same = equality_condition if equality_condition is not None else left == right
-    return (
-        F.when(unavailable, F.lit(_UNAVAILABLE))
-        .when(same, F.lit(1.0))
-        .otherwise(F.lit(0.0))
-    )
+    return F.when(unavailable, F.lit(-1.0)).when(same, F.lit(1.0)).otherwise(F.lit(0.0))
 
 
 def calculate_phone_number_similarity_availability() -> Column:
@@ -225,6 +220,9 @@ def calculate_unique_name_h3_cell_count_bin(
         F.col("base_name"), F.col("base_latitude"), F.col("base_longitude")
     )
     return F.greatest(left_bin, right_bin).cast("double")
+
+
+_INT8_SCALE = 1.0 / (127.0 * 127.0)
 
 
 def _compute_cosine_similarity(

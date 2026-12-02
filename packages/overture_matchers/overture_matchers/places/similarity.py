@@ -14,8 +14,8 @@ from functools import lru_cache
 
 from rapidfuzz.distance import Levenshtein
 
-TOKEN_THRESHOLD = 0.9
-_INT_MASK = 0xFFFFFFFF
+TOKEN_SIMILARITY_THRESHOLD = 0.9
+_UINT32_MASK = 0xFFFFFFFF
 
 
 def _to_utf16_code_units(text: str) -> str | list[int]:
@@ -74,7 +74,10 @@ def get_string_suffix_score(left: str | None, right: str | None) -> float:
 # simplification: a per-process memo of token comparisons, bounded by its size.
 @lru_cache(maxsize=1 << 16)
 def _are_tokens_similar(left_token: str | None, right_token: str | None) -> bool:
-    return compute_normalized_similarity(left_token, right_token) >= TOKEN_THRESHOLD
+    return (
+        compute_normalized_similarity(left_token, right_token)
+        >= TOKEN_SIMILARITY_THRESHOLD
+    )
 
 
 def compute_fuzzy_jaccard_similarity(
@@ -147,21 +150,21 @@ def is_token_subset(left_tokens: list | None, right_tokens: list | None) -> bool
 def _compute_utf16_string_hash(text: str) -> int:
     hash_value = 0
     for code_unit in memoryview(text.encode("utf-16-le")).cast("H"):
-        hash_value = (31 * hash_value + code_unit) & _INT_MASK
+        hash_value = (31 * hash_value + code_unit) & _UINT32_MASK
     return hash_value
 
 
 def _get_hash_trie_sort_key(token: str) -> tuple[int, ...]:
     """Return the 5-bit-chunk sort key matching hash-trie iteration order for ``token``."""
     hash_value = _compute_utf16_string_hash(token)
-    hash_value = (hash_value + (~(hash_value << 9) & _INT_MASK)) & _INT_MASK
+    hash_value = (hash_value + (~(hash_value << 9) & _UINT32_MASK)) & _UINT32_MASK
     hash_value ^= hash_value >> 14
-    hash_value = (hash_value + (hash_value << 4)) & _INT_MASK
+    hash_value = (hash_value + (hash_value << 4)) & _UINT32_MASK
     hash_value ^= hash_value >> 10
     return tuple((hash_value >> shift) & 0x1F for shift in range(0, 32, 5))
 
 
-def _order_distinct_tokens(tokens: Iterable[str]) -> list[str]:
+def _order_distinct_tokens_by_hash_trie(tokens: Iterable[str]) -> list[str]:
     """Return distinct tokens in the iteration order used by the served model.
 
     Preserves insertion order for up to four tokens and uses hash-trie order for
@@ -182,11 +185,11 @@ def get_tfidf_overlap(
 ) -> float:
     """Sum the IDF weights of shared distinct tokens, divided by the smaller set size.
 
-    Sums tokens in ``_order_distinct_tokens`` order so floating-point rounding
-    matches the served model. Treats null as empty and returns 0.0 if either
-    side is empty.
+    Sums tokens in ``_order_distinct_tokens_by_hash_trie`` order so
+    floating-point rounding matches the served model. Treats null as empty and
+    returns 0.0 if either side is empty.
     """
-    left_set = _order_distinct_tokens(
+    left_set = _order_distinct_tokens_by_hash_trie(
         token for token in left_tokens or () if token is not None
     )
     right_set = {token for token in right_tokens or () if token is not None}

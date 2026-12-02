@@ -27,7 +27,7 @@ from test_places_blocking import build_place_record, build_places_dataframe
 from overture_matchers.core import io as stage_io
 from overture_matchers.core.stages import SetupOutput
 from overture_matchers.places import features, job, model, model_jar, similarity
-from overture_matchers.places.model import MARGIN, PROBABILITY
+from overture_matchers.places.model import MARGIN_COLUMN, PROBABILITY_COLUMN
 from overture_matchers.places.scoring import PlacesPairScorer, score_pairs
 
 SCORING_FEATURES = sorted(features.SCORING_FEATURES)
@@ -128,7 +128,8 @@ LOOKUPS = features.TokenIdfLookups(
 
 def select_first_feature_as_scores(feature_columns):
     return F.struct(
-        feature_columns[0].alias(MARGIN), feature_columns[0].alias(PROBABILITY)
+        feature_columns[0].alias(MARGIN_COLUMN),
+        feature_columns[0].alias(PROBABILITY_COLUMN),
     )
 
 
@@ -328,7 +329,9 @@ def test_tfidf_sums_in_jvm_set_order(spark):
         right = set(rng.sample(pool, rng.randint(1, 12)))
         expected = compute_jvm_intersection(left, right)
         assert [
-            token for token in similarity._order_distinct_tokens(left) if token in right
+            token
+            for token in similarity._order_distinct_tokens_by_hash_trie(left)
+            if token in right
         ] == expected
 
 
@@ -499,9 +502,9 @@ def test_predict_margin_and_probability_matches_the_booster(scoring_jar):
     matrix = np.column_stack(feature_columns).astype(np.float32)
     out = model.predict_margin_and_probability(booster, feature_columns)
     assert out.dtypes.tolist() == [np.float64, np.float64]
-    assert out[MARGIN].tolist() == pytest.approx(
+    assert out[MARGIN_COLUMN].tolist() == pytest.approx(
         booster.inplace_predict(matrix, predict_type="margin").tolist()
     )
-    assert out[PROBABILITY].tolist() == pytest.approx(
+    assert out[PROBABILITY_COLUMN].tolist() == pytest.approx(
         booster.inplace_predict(matrix).tolist()
     )

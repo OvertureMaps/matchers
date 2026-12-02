@@ -236,8 +236,8 @@ def bind_match_probability_udf(
     return lambda feature_inputs: udf(*feature_inputs)
 
 
-MARGIN = "margin"
-PROBABILITY = "probability"
+MARGIN_COLUMN = "margin"
+PROBABILITY_COLUMN = "probability"
 
 
 def predict_margin_and_probability(
@@ -249,8 +249,8 @@ def predict_margin_and_probability(
     matrix = _build_feature_matrix(feature_columns)
     return pd.DataFrame(
         {
-            MARGIN: booster.inplace_predict(matrix, predict_type="margin"),
-            PROBABILITY: booster.inplace_predict(matrix),
+            MARGIN_COLUMN: booster.inplace_predict(matrix, predict_type="margin"),
+            PROBABILITY_COLUMN: booster.inplace_predict(matrix),
         }
     ).astype(np.float64)
 
@@ -271,7 +271,10 @@ def bind_margin_and_probability_udf(
         )
 
     schema = StructType(
-        [StructField(MARGIN, DoubleType()), StructField(PROBABILITY, DoubleType())]
+        [
+            StructField(MARGIN_COLUMN, DoubleType()),
+            StructField(PROBABILITY_COLUMN, DoubleType()),
+        ]
     )
     udf = F.pandas_udf(score_batch, schema, F.PandasUDFType.SCALAR)
     return lambda feature_inputs: udf(*feature_inputs)
