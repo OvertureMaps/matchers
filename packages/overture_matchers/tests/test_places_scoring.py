@@ -20,6 +20,7 @@ import pandas as pd
 import pytest
 import xgboost
 from conftest import MODEL_JAR, train_xgboost_booster
+from pyspark.errors import AnalysisException
 from pyspark.sql import Row
 from pyspark.sql import functions as F
 from test_places_blocking import build_place_record, build_places_dataframe
@@ -274,6 +275,11 @@ def test_embeddings_cache_is_resolved_only_for_cosine_features(spark):
     cosine = build_stand_in_scorer(("name_cosine_similarity",))
     with pytest.raises(ValueError, match="embeddingsCacheTable"):
         job.load_embeddings_cache(spark, cosine, None)
+    spark.createDataFrame(
+        [Row(field_type="name", input_hash=b"1")]
+    ).createOrReplaceTempView("incomplete_embeddings_cache")
+    with pytest.raises(AnalysisException):
+        job.load_embeddings_cache(spark, cosine, "incomplete_embeddings_cache")
 
 
 def test_scorer_rejects_an_unknown_feature():
@@ -439,10 +445,22 @@ def test_calculate_unique_name_h3_cell_count_bin_takes_larger_side(spark):
     assert bins == [2.0, 1.0, 0.0, 0.0]
 
 
-def test_load_token_idf_lookups_reads_the_jar(scoring_jar):
+def test_load_token_idf_lookups_reads_the_jar(scoring_jar, monkeypatch):
+    loaded = []
+    original = model.load_count_min_sketch
+
+    def spy(jar_name, resource_path):
+        loaded.append(resource_path)
+        return original(jar_name, resource_path)
+
+    model.load_token_idf_lookups.cache_clear()
+    monkeypatch.setattr(model, "load_count_min_sketch", spy)
     lookups = model.load_token_idf_lookups(os.path.basename(scoring_jar))
+    assert loaded == []
     assert lookups.compute_name_idf("rare") == pytest.approx(math.log(100) + 1)
+    assert loaded == [model.NAME_SKETCH_RESOURCE]
     assert lookups.compute_address_idf("cafe") == 1.0
+    assert loaded == [model.NAME_SKETCH_RESOURCE, model.ADDRESS_SKETCH_RESOURCE]
 
 
 def test_token_similarity_claims_each_token_once():

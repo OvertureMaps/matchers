@@ -74,7 +74,13 @@ from overture_matchers.places.runtime import (
     register_text_udfs,
     register_unique_name_h3_bin_udf,
 )
-from overture_matchers.places.scoring import PlacesPairScorer, score_pairs
+from overture_matchers.places.scoring import (
+    EMBEDDING_CACHE_FIELD_TYPE,
+    EMBEDDING_CACHE_HASH,
+    EMBEDDING_CACHE_VECTOR,
+    PlacesPairScorer,
+    score_pairs,
+)
 from overture_matchers.places.selection import select_best_matches_and_fallout
 
 if TYPE_CHECKING:
@@ -167,7 +173,11 @@ def load_embeddings_cache(
         raise ValueError(
             "the model's cosine features need the embeddingsCacheTable param"
         )
-    return spark.table(table_name)
+    return spark.table(table_name).select(
+        EMBEDDING_CACHE_FIELD_TYPE,
+        EMBEDDING_CACHE_HASH,
+        EMBEDDING_CACHE_VECTOR,
+    )
 
 
 def matching(
