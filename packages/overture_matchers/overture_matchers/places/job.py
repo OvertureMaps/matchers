@@ -36,7 +36,6 @@ from overture_matchers.metrics import (
     build_metrics_dataframe,
     compute_metrics,
 )
-from overture_matchers.places import features
 from overture_matchers.places.blocking import (
     SHUFFLE_PARTITIONS_CONF,
     SPATIAL_JOIN_CONF,
@@ -58,7 +57,8 @@ from overture_matchers.places.model import (
     bind_margin_and_probability_udf,
     bind_match_probability_udf,
     bind_name_idf_udf,
-    load_scoring_lookups,
+    check_jar_booster_version,
+    load_token_idf_lookups,
 )
 from overture_matchers.places.model_jar import CONFIG_RESOURCE, open_model_jar
 from overture_matchers.places.prepare import (
@@ -74,11 +74,7 @@ from overture_matchers.places.runtime import (
     register_text_udfs,
     register_unique_name_h3_bin_udf,
 )
-from overture_matchers.places.scoring import (
-    MISSING_EMBEDDINGS_CACHE_MESSAGE,
-    PlacesPairScorer,
-    score_pairs,
-)
+from overture_matchers.places.scoring import PlacesPairScorer, score_pairs
 from overture_matchers.places.selection import select_best_matches_and_fallout
 
 if TYPE_CHECKING:
@@ -149,7 +145,7 @@ def build_places_pair_scorer(config: dict, jar_name: str) -> PlacesPairScorer:
     """Build a ``PlacesPairScorer`` from the scoring config and shipped model jar."""
     return PlacesPairScorer.from_config(
         config,
-        get_lookups=partial(load_scoring_lookups, jar_name),
+        get_token_idf_lookups=partial(load_token_idf_lookups, jar_name),
         compute_unique_name_bin=bind_unique_name_h3_bin_udf(),
         predict_scores=bind_margin_and_probability_udf(
             jar_name, SCORING_BOOSTER_RESOURCE
@@ -168,7 +164,9 @@ def load_embeddings_cache(
     if not scorer.needs_embeddings:
         return None
     if table_name is None:
-        raise ValueError(MISSING_EMBEDDINGS_CACHE_MESSAGE)
+        raise ValueError(
+            "the model's cosine features need the embeddingsCacheTable param"
+        )
     return spark.table(table_name)
 
 
@@ -195,10 +193,11 @@ def matching(
     jar_name = get_jar_file_name(normalized_jar)
     with open_model_jar(spark, normalized_jar) as jar:
         model = PlacesModel.load_from_jar(jar)
+        check_jar_booster_version(jar, SCORING_BOOSTER_RESOURCE)
         scorer = build_places_pair_scorer(
             json.loads(jar.read(CONFIG_RESOURCE)), jar_name
         )
-        if features.UNIQUE_NAME_H3_CELL_COUNT_BIN in scorer.feature_order:
+        if scorer.needs_unique_name_bin:
             register_unique_name_h3_bin_udf(
                 spark,
                 jar.read(UNIQUE_NAME_H3_BIN_GE2_RESOURCE),

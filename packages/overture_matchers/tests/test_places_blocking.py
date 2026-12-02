@@ -275,7 +275,7 @@ def test_predict_match_probability_matches_the_booster(shipped_jar_name):
 
 @pytest.mark.parametrize("name", sorted(features.BLOCKING_FEATURES))
 def test_features_read_only_their_declared_inputs(spark, name):
-    inputs = features.FEATURE_INPUTS[name]
+    inputs = features.BLOCKING_FEATURE_INPUTS[name]
     types = {features.NAME_IDF: "map<string,double>"}
     schema = ", ".join(
         [

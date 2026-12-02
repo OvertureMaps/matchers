@@ -33,7 +33,7 @@ class PlacesPairScorer:
         feature_order: Feature names in the order the model expects.
         prediction_threshold: Minimum probability for a pair to be predicted as
             a match.
-        get_lookups: Return the token IDF lookups on workers.
+        get_token_idf_lookups: Return the token IDF lookups on workers.
         compute_unique_name_bin: Return the H3 resolution-5 name-frequency bin
             (0, 1, or 2) from a place's name, latitude, and longitude.
         predict_scores: Return a struct of ``MARGIN`` and ``PROBABILITY`` given
@@ -42,7 +42,7 @@ class PlacesPairScorer:
 
     feature_order: tuple[str, ...]
     prediction_threshold: float
-    get_lookups: Callable[[], features.PairwiseLookups]
+    get_token_idf_lookups: Callable[[], features.TokenIdfLookups]
     compute_unique_name_bin: Callable[[Column, Column, Column], Column]
     predict_scores: Callable[[list[Column]], Column]
 
@@ -50,7 +50,7 @@ class PlacesPairScorer:
     def from_config(
         cls,
         config: dict,
-        get_lookups: Callable[[], features.PairwiseLookups],
+        get_token_idf_lookups: Callable[[], features.TokenIdfLookups],
         compute_unique_name_bin: Callable[[Column, Column, Column], Column],
         predict_scores: Callable[[list[Column]], Column],
     ) -> PlacesPairScorer:
@@ -74,23 +74,35 @@ class PlacesPairScorer:
         return cls(
             feature_order=feature_order,
             prediction_threshold=float(config["prediction_threshold"]),
-            get_lookups=get_lookups,
+            get_token_idf_lookups=get_token_idf_lookups,
             compute_unique_name_bin=compute_unique_name_bin,
             predict_scores=predict_scores,
         )
 
     @property
+    def scoring_features(self) -> list[features.ScoringFeature]:
+        """Return the model's features in ``feature_order``."""
+        return [features.SCORING_FEATURES[name] for name in self.feature_order]
+
+    @property
     def needs_embeddings(self) -> bool:
-        """Return True if the model uses any embedding cosine similarity feature."""
-        return not {
-            features.NAME_COSINE_SIMILARITY,
-            features.TAXONOMY_COSINE_SIMILARITY,
-        }.isdisjoint(self.feature_order)
+        """Return True when the model reads an embedding column.
 
+        The scorer loads the embedding cache only when this is True.
+        """
+        vector_columns = {vector_column for vector_column, *_ in _EMBEDDINGS}
+        return any(
+            column in vector_columns
+            for feature in self.scoring_features
+            for column in feature.input_columns
+        )
 
-MISSING_EMBEDDINGS_CACHE_MESSAGE = (
-    "the model's cosine features need the embeddingsCacheTable param"
-)
+    @property
+    def needs_unique_name_bin(self) -> bool:
+        """Return True when the model uses the unique-name H3 bin feature."""
+        return any(
+            feature.kind == "unique_name_bin" for feature in self.scoring_features
+        )
 
 
 # The cache row of an embedding: a SHA-256 of the normalized text, keyed by field type.
@@ -109,9 +121,9 @@ def _normalize_taxonomy_for_hash(taxonomy: Column) -> Column:
 
 # Feature column, text column, cache field type and hash normalization.
 _EMBEDDINGS = (
-    (features.NAME_VECTOR, "name", "name", _normalize_name_for_hash),
+    ("name_vector", "name", "name", _normalize_name_for_hash),
     (
-        features.TAXONOMY_VECTOR,
+        "taxonomy_vector",
         "taxonomy_primary",
         "taxonomy",
         _normalize_taxonomy_for_hash,
@@ -127,22 +139,12 @@ def _compute_text_hash(text: Column) -> Column:
 
 
 def _attach_cached_embeddings(
-    pairs: DataFrame, embeddings_cache: DataFrame | None, needs_embeddings: bool
+    pairs: DataFrame, embeddings_cache: DataFrame
 ) -> DataFrame:
     """Join cached name and taxonomy embeddings onto both sides of each pair.
 
-    Missing cache entries produce null embeddings. When ``needs_embeddings`` is
-    False, skip reading the cache and fill all embedding columns with nulls.
+    Missing cache entries produce null embeddings.
     """
-    if not needs_embeddings:
-        for vector_column, *_ in _EMBEDDINGS:
-            for side_prefix in ("", "base_"):
-                pairs = pairs.withColumn(
-                    side_prefix + vector_column, F.lit(None).cast("binary")
-                )
-        return pairs
-    if embeddings_cache is None:
-        raise ValueError(MISSING_EMBEDDINGS_CACHE_MESSAGE)
     for vector_column, text_column, field_type, normalize_text in _EMBEDDINGS:
         hash_columns = {
             side_prefix: f"_{side_prefix}{vector_column}_hash"
@@ -186,18 +188,17 @@ def _attach_cached_embeddings(
 
 
 def _build_scoring_feature_column(
-    feature_name: str,
-    pairwise_column: str,
-    pairwise_names: set[str],
-    scorer: PlacesPairScorer,
+    feature: features.ScoringFeature, udf_column: str, scorer: PlacesPairScorer
 ) -> Column:
-    if feature_name in pairwise_names:
-        return F.col(f"{pairwise_column}.{feature_name}").alias(feature_name)
-    if feature_name == features.UNIQUE_NAME_H3_CELL_COUNT_BIN:
-        return features.calculate_unique_name_h3_cell_count_bin(
+    if feature.kind == "python_udf":
+        column = F.col(f"{udf_column}.{feature.name}")
+    elif feature.kind == "unique_name_bin":
+        column = features.calculate_unique_name_h3_cell_count_bin(
             scorer.compute_unique_name_bin
-        ).alias(feature_name)
-    return features.SCORING_EXPRESSIONS[feature_name]().alias(feature_name)
+        )
+    else:
+        column = feature.build_column()
+    return column.alias(feature.name)
 
 
 def score_pairs(
@@ -210,8 +211,8 @@ def score_pairs(
     Args:
         pairs: Blocking pairs DataFrame.
         scorer: Scoring model configuration and callbacks.
-        embeddings_cache: Cached name and taxonomy embeddings. Only read when
-            the model uses cosine features.
+        embeddings_cache: Cached name and taxonomy embeddings. Required when
+            the model uses cosine features, and unread otherwise.
 
     Returns:
         ``pairs`` with one column per scoring feature, followed by ``features``,
@@ -219,18 +220,21 @@ def score_pairs(
         ``composite_score`` (match probability).
     """
     feature_order = scorer.feature_order
-    pairwise_column = "_pairwise"
-    scored = _attach_cached_embeddings(
-        pairs, embeddings_cache, scorer.needs_embeddings
-    ).withColumn(
-        pairwise_column, features.compute_pairwise_features(scorer.get_lookups)
-    )
-    pairwise_names = set(features.PAIRWISE_FEATURES.fieldNames())
-    feature_columns = [
-        _build_scoring_feature_column(
-            feature_name, pairwise_column, pairwise_names, scorer
+    udf_column = "_python_udf_features"
+    scored = pairs
+    if scorer.needs_embeddings:
+        scored = _attach_cached_embeddings(scored, embeddings_cache)
+    udf_features = [f for f in scorer.scoring_features if f.kind == "python_udf"]
+    if udf_features:
+        scored = scored.withColumn(
+            udf_column,
+            features.compute_python_udf_features(
+                udf_features, scorer.get_token_idf_lookups
+            ),
         )
-        for feature_name in feature_order
+    feature_columns = [
+        _build_scoring_feature_column(feature, udf_column, scorer)
+        for feature in scorer.scoring_features
     ]
     # Selecting only the input columns drops the helper columns added above.
     scored = scored.select(

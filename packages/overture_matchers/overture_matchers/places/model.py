@@ -71,9 +71,7 @@ class PlacesModel:
     @classmethod
     def load_from_jar(cls, jar: zipfile.ZipFile) -> PlacesModel:
         """Read blocking settings from an open jar and check the booster's XGBoost version."""
-        import xgboost
-
-        check_xgboost_version(jar.read(BLOCKING_BOOSTER_RESOURCE), xgboost.__version__)
+        check_jar_booster_version(jar, BLOCKING_BOOSTER_RESOURCE)
         return cls.from_config(json.loads(jar.read(BLOCKING_CONFIG_RESOURCE)))
 
     @classmethod
@@ -117,6 +115,13 @@ def load_xgboost_booster(jar_name: str, resource_path: str):
     booster = xgboost.Booster({"nthread": 1})
     booster.load_model(bytearray(model_bytes))
     return booster
+
+
+def check_jar_booster_version(jar: zipfile.ZipFile, resource_path: str) -> None:
+    """Check on the driver that the installed XGBoost can read the booster at ``resource_path``."""
+    import xgboost
+
+    check_xgboost_version(jar.read(resource_path), xgboost.__version__)
 
 
 def check_xgboost_version(model_bytes: bytes, installed_version: str) -> None:
@@ -170,7 +175,7 @@ def compute_name_idf(
 
 
 @cache
-def load_scoring_lookups(jar_name: str) -> features.PairwiseLookups:
+def load_token_idf_lookups(jar_name: str) -> features.TokenIdfLookups:
     """Load the name and address token IDF lookups from the shipped jar."""
 
     def bind_token_idf(resource_path: str) -> Callable[[str], float]:
@@ -178,7 +183,7 @@ def load_scoring_lookups(jar_name: str) -> features.PairwiseLookups:
             compute_token_idf, *load_count_min_sketch(jar_name, resource_path)
         )
 
-    return features.PairwiseLookups(
+    return features.TokenIdfLookups(
         compute_name_idf=bind_token_idf(NAME_SKETCH_RESOURCE),
         compute_address_idf=bind_token_idf(ADDRESS_SKETCH_RESOURCE),
     )

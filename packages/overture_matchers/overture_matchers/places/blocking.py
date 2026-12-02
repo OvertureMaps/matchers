@@ -191,7 +191,7 @@ def get_blocking_pairs(
     feature_inputs = [
         column_name
         for feature_name in model.blocking_features
-        for column_name in features.FEATURE_INPUTS[feature_name]
+        for column_name in features.BLOCKING_FEATURE_INPUTS[feature_name]
     ]
     needs_idf = features.NAME_IDF in feature_inputs
     carried_columns = list(dict.fromkeys(feature_inputs))

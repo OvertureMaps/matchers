@@ -31,6 +31,11 @@ from overture_matchers.places.model import MARGIN, PROBABILITY
 from overture_matchers.places.scoring import PlacesPairScorer, score_pairs
 
 SCORING_FEATURES = sorted(features.SCORING_FEATURES)
+PYTHON_UDF_FEATURES = [
+    feature
+    for feature in features.SCORING_FEATURES.values()
+    if feature.kind == "python_udf"
+]
 SCORING_THRESHOLD = 0.5
 # Names repeated at least 2 and 10 times in the H3 resolution-5 cell of (0, 0).
 NAME_H3_GE2 = ["blue cafe", "rare"]
@@ -115,7 +120,7 @@ def scoring_jar(spark, jar, tmp_path_factory):
 
 
 IDF = {"blue": 3.0, "cafe": 1.0, "main": 2.0, "st": 1.5}.get
-LOOKUPS = features.PairwiseLookups(
+LOOKUPS = features.TokenIdfLookups(
     compute_name_idf=lambda token: IDF(token, 1.0),
     compute_address_idf=lambda token: IDF(token, 1.0),
 )
@@ -131,7 +136,7 @@ def build_stand_in_scorer(feature_order, prediction_threshold=0.95):
     return PlacesPairScorer(
         feature_order=feature_order,
         prediction_threshold=prediction_threshold,
-        get_lookups=lambda: LOOKUPS,
+        get_token_idf_lookups=lambda: LOOKUPS,
         compute_unique_name_bin=build_stand_in_unique_name_bin,
         predict_scores=select_first_feature_as_scores,
     )
@@ -262,16 +267,10 @@ def test_scoring_runs_each_python_udf_once(spark, scoring_jar, pair, cache):
     assert plan.count("ArrowEvalPython") == 1
 
 
-def test_cosine_features_need_a_cache_table(pair):
-    scorer = build_stand_in_scorer((features.NAME_COSINE_SIMILARITY,))
-    with pytest.raises(ValueError, match="embeddingsCacheTable"):
-        score_pairs(pair, scorer, None)
-
-
 def test_embeddings_cache_is_resolved_only_for_cosine_features(spark):
     plain = build_stand_in_scorer(("name_similarity",))
     assert job.load_embeddings_cache(spark, plain, "no_such_table") is None
-    cosine = build_stand_in_scorer((features.NAME_COSINE_SIMILARITY,))
+    cosine = build_stand_in_scorer(("name_cosine_similarity",))
     with pytest.raises(ValueError, match="embeddingsCacheTable"):
         job.load_embeddings_cache(spark, cosine, None)
 
@@ -352,6 +351,13 @@ def test_token_features_treat_null_as_empty():
     assert similarity.compute_website_path_similarity(["x.com"], ["y.com"]) == -1.0
 
 
+def test_score_pairs_with_only_expression_features_skips_the_python_udf(pair):
+    scorer = build_stand_in_scorer(("phone_last_digits_match",))
+    (row,) = score_pairs(pair, scorer, None).collect()
+    assert row.phone_last_digits_match == 1.0
+    assert "_python_udf_features" not in row
+
+
 def test_score_pairs_without_cosine_features_skips_the_cache(pair):
     scorer = build_stand_in_scorer(("name_similarity", "phone_last_digits_match"))
     (row,) = score_pairs(pair, scorer, None).collect()
@@ -360,19 +366,21 @@ def test_score_pairs_without_cosine_features_skips_the_cache(pair):
     assert row.probability.toArray().tolist() == pytest.approx([0.1, 0.9])
     assert row.prediction == 0
     assert row.composite_score == pytest.approx(0.9)
-    assert features.NAME_VECTOR not in row
+    assert "name_vector" not in row
 
 
-def build_pairwise_input_row(left_fields, right_fields):
-    empty = dict.fromkeys(features.PAIRWISE_INPUTS)
+def build_python_udf_input_row(left_fields, right_fields):
+    empty = dict.fromkeys(
+        column for feature in PYTHON_UDF_FEATURES for column in feature.input_columns
+    )
     return Row(
         **{**empty, **left_fields},
         **{f"base_{key}": value for key, value in {**empty, **right_fields}.items()},
     )
 
 
-def test_pairwise_features_weigh_names_by_their_difference():
-    pair_row = build_pairwise_input_row(
+def test_python_udf_features_weigh_names_by_their_difference():
+    pair_row = build_python_udf_input_row(
         {
             "name_clean": "blue cafe",
             "name_clean_tokens": ["blue", "cafe"],
@@ -388,8 +396,10 @@ def test_pairwise_features_weigh_names_by_their_difference():
             "address_clean_tokens": ["1", "main", "st"],
         },
     )
-    out = features._compute_pairwise_features_for_row(pair_row, LOOKUPS)
-    assert out.keys() == set(features.PAIRWISE_FEATURES.fieldNames())
+    pair = features.CandidatePairRow(pair_row, LOOKUPS)
+    out = {
+        feature.name: feature.feature_function(pair) for feature in PYTHON_UDF_FEATURES
+    }
     strict = 1.0 - 0.9
     assert out["name_similarity"] == pytest.approx(0.9)
     assert out["name_strict_prefix_score"] == pytest.approx(strict)
@@ -400,8 +410,8 @@ def test_pairwise_features_weigh_names_by_their_difference():
     assert out["address_token_subset"] == 0
     assert out["name_tfidf"] == 3.0 / 2
     assert out["residual_idf_max"] == 1.0
-    assert out[features.NAME_COSINE_SIMILARITY] == 0.0
-    assert out[features.TAXONOMY_COSINE_SIMILARITY] is None
+    assert out["name_cosine_similarity"] == 0.0
+    assert out["taxonomy_cosine_similarity"] is None
 
 
 def test_calculate_unique_name_h3_cell_count_bin_takes_larger_side(spark):
@@ -426,8 +436,8 @@ def test_calculate_unique_name_h3_cell_count_bin_takes_larger_side(spark):
     assert bins == [2.0, 1.0, 0.0, 0.0]
 
 
-def test_load_scoring_lookups_reads_the_jar(scoring_jar):
-    lookups = model.load_scoring_lookups(os.path.basename(scoring_jar))
+def test_load_token_idf_lookups_reads_the_jar(scoring_jar):
+    lookups = model.load_token_idf_lookups(os.path.basename(scoring_jar))
     assert lookups.compute_name_idf("rare") == pytest.approx(math.log(100) + 1)
     assert lookups.compute_address_idf("cafe") == 1.0
 
