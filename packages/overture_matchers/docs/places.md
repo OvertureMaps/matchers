@@ -6,6 +6,8 @@
 
 On top of the required params, `input` and `baseline` each need a `place` entry, and `modelJar` is required.
 
+The job needs the `places` extra (`overture-matchers[places]`), which installs NumPy and XGBoost. The booster loads on the driver and on every Python worker, and a worker whose XGBoost version differs from the booster's fails the check.
+
 The job needs GraphFrames on the Spark session. Local runs add GraphFrames from the Maven coordinates in `job.PACKAGES`. Runs on managed platforms do not, so the deployments have to supply the package.
 
 GraphFrames connected components needs a Spark checkpoint directory, so the job sets the directory to `checkpoints/` in the run folder.
@@ -27,9 +29,13 @@ flowchart LR
 | Stage | Does | Outputs |
 | --- | --- | --- |
 | `setup` | Normalizes candidates and baseline, and attaches history matches when `matchHistory` is true. | `candidates`, `baseline` |
-| `matching` | Generates pairs, scores them and clusters the matches. | `matches` |
+| `matching` | Pairs every candidate without history matches with the baseline and the other candidates, then keeps the pairs the blocking model accepts. | `blocking` |
 | `assign_ids` | Selects the best match in each cluster and assigns GERS IDs. | `final`, `fallout`, `idMap` |
 | `metrics` | Counts matches and churn. | `metrics` |
+
+`blocking` holds one row per kept pair. Each pair is a baseline record and a candidate, or two candidates, within the model's radius of each other. Rows carry both records' ids, providers and record types, and the columns the later features read.
+
+The job sets `spark.sql.shuffle.partitions` to 1,920 when the session leaves it unset. Sedona's distance join also needs the spatial join settings the job applies at startup.
 
 `final` holds the records with their IDs, and `fallout` lists the other candidates in each cluster. Each one points to the selected candidate it duplicates. `idMap` maps each selected candidate's `id` to the ID it was assigned. The stage fails if a candidate `id` is null or repeats.
 

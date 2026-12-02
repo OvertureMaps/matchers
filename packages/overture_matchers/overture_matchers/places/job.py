@@ -139,7 +139,6 @@ def matching(
         output_path: Run directory that receives the ``blocking`` checkpoint.
     """
     spark = prepared.candidates.sparkSession
-    set_default_shuffle_partitions(spark)
     normalized_jar = rewrite_s3_to_s3a(model_jar)
     spark.sparkContext.addFile(normalized_jar)
     model = PlacesModel.load(spark, normalized_jar)
@@ -226,6 +225,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
     # Set once for the whole job, so fresh and resumed runs plan stages alike.
     for key, value in SPATIAL_JOIN_CONF.items():
         spark.conf.set(key, value)
+    set_default_shuffle_partitions(spark)
     raw = RawInputs(
         spark.read.parquet(*config.input[FEATURE_TYPE]),
         spark.read.parquet(*config.baseline[FEATURE_TYPE]),
