@@ -61,7 +61,8 @@ def set_default_shuffle_partitions(spark: SparkSession) -> None:
         spark.conf.set(SHUFFLE_PARTITIONS_CONF, DEFAULT_SHUFFLE_PARTITIONS)
 
 
-def _repartition_by_pair_key(df: DataFrame, num_partitions: int) -> DataFrame:
+def repartition_by_pair_key(df: DataFrame, num_partitions: int) -> DataFrame:
+    """Hash-partition ``df`` on both sides' ``id`` and ``provider``."""
     return df.repartition(
         num_partitions, F.expr("xxhash64(id, provider, base_id, base_provider)")
     )
@@ -190,7 +191,7 @@ def get_blocking_pairs(
     feature_inputs = [
         column_name
         for feature_name in model.blocking_features
-        for column_name in features.FEATURE_INPUTS[feature_name]
+        for column_name in features.BLOCKING_FEATURE_INPUTS[feature_name]
     ]
     needs_idf = features.NAME_IDF in feature_inputs
     carried_columns = list(dict.fromkeys(feature_inputs))
@@ -231,4 +232,4 @@ def get_blocking_pairs(
             *[F.col(f"left.{column_name}") for column_name in output_columns],
         )
     )
-    return _repartition_by_pair_key(joined, shuffle_partitions)
+    return repartition_by_pair_key(joined, shuffle_partitions)

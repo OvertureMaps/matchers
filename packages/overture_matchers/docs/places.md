@@ -4,9 +4,9 @@
 
 ## Params
 
-On top of the required params, `input` and `baseline` each need a `place` entry, and `modelJar` is required.
+On top of the required params, `input` and `baseline` each need a `place` entry, and `modelJar` is required. Models that use cosine similarity features also need `embeddingsCacheTable`, pointing to a table with `field_type`, `input_hash` and `embedding` columns.
 
-The job needs the `places` extra (`overture-matchers[places]`), which installs NumPy and XGBoost. The booster loads on the driver and on every Python worker, and a worker whose XGBoost version differs from the booster's fails the check.
+The job needs the `places` extra (`overture-matchers[places]`), which installs NumPy, RapidFuzz and XGBoost. The booster loads on the driver and on every Python worker, and a worker whose XGBoost version differs from the booster's fails the check.
 
 The job needs GraphFrames on the Spark session. Local runs add GraphFrames from the Maven coordinates in `job.PACKAGES`. Runs on managed platforms do not, so the deployments have to supply the package.
 
@@ -29,7 +29,7 @@ flowchart LR
 | Stage | Does | Outputs |
 | --- | --- | --- |
 | `setup` | Normalizes candidates and baseline, and attaches history matches when `matchHistory` is true. | `candidates`, `baseline` |
-| `matching` | Pairs every candidate without history matches with the baseline and the other candidates, then keeps the pairs the blocking model accepts. | `blocking` |
+| `matching` | Pairs every candidate without history matches with the baseline and the other candidates, keeps the pairs the blocking model accepts, and scores those pairs. | `blocking`, `scores` |
 | `assign_ids` | Selects the best match in each cluster and assigns GERS IDs. | `final`, `fallout`, `idMap` |
 | `metrics` | Counts matches and churn. | `metrics` |
 

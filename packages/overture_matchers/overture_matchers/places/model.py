@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 by the Overture Maps Foundation
-"""Read places model settings from the model jar and bind worker engines.
+"""Read places model settings from the model jar and bind worker functions.
 
-The driver loads blocking settings once into ``PlacesModel``. Engine functions
-return ``Column`` callables that load the booster and name sketch once per
-worker process from the jar shipped via ``sc.addFile``.
+The driver loads blocking settings once into ``PlacesModel``. The binding
+functions return ``Column`` callables or lookups that load boosters and
+sketches once per worker process from the jar shipped via ``sc.addFile``.
 """
 
 from __future__ import annotations
@@ -14,14 +14,20 @@ import json
 import math
 import zipfile
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from typing import TYPE_CHECKING
 
 import pandas as pd
 import pyarrow.parquet as pq
 from pyspark import SparkFiles
 from pyspark.sql import functions as F
-from pyspark.sql.types import DoubleType, MapType, StringType
+from pyspark.sql.types import (
+    DoubleType,
+    MapType,
+    StringType,
+    StructField,
+    StructType,
+)
 
 from overture_matchers.places import features
 from overture_matchers.places.model_jar import open_model_jar
@@ -34,7 +40,12 @@ if TYPE_CHECKING:
 
 BLOCKING_CONFIG_RESOURCE = "places_matcher_model/metadata/blocking_config"
 BLOCKING_BOOSTER_RESOURCE = "places_matcher_model/data/blocking_model"
+SCORING_BOOSTER_RESOURCE = "places_matcher_model/data/model"
 NAME_SKETCH_RESOURCE = "config/places/cms-names.parquet"
+ADDRESS_SKETCH_RESOURCE = "config/places/cms-address.parquet"
+# Keys of names repeated at least 2 and 10 times in one H3 cell.
+UNIQUE_NAME_H3_BIN_GE2_RESOURCE = "config/places/unique_name_h3_bin_ge_2.bin"
+UNIQUE_NAME_H3_BIN_GE10_RESOURCE = "config/places/unique_name_h3_bin_ge_10.bin"
 
 
 @dataclass(frozen=True)
@@ -54,13 +65,14 @@ class PlacesModel:
     @classmethod
     def load(cls, spark: SparkSession, model_jar: str) -> PlacesModel:
         """Read settings from ``model_jar`` and check its booster's XGBoost version."""
-        import xgboost
-
         with open_model_jar(spark, model_jar) as jar:
-            check_xgboost_version(
-                jar.read(BLOCKING_BOOSTER_RESOURCE), xgboost.__version__
-            )
-            return cls.from_config(json.loads(jar.read(BLOCKING_CONFIG_RESOURCE)))
+            return cls.load_from_jar(jar)
+
+    @classmethod
+    def load_from_jar(cls, jar: zipfile.ZipFile) -> PlacesModel:
+        """Read blocking settings from an open jar and check the booster's XGBoost version."""
+        check_jar_booster_version(jar, BLOCKING_BOOSTER_RESOURCE)
+        return cls.from_config(json.loads(jar.read(BLOCKING_CONFIG_RESOURCE)))
 
     @classmethod
     def from_config(cls, config: dict) -> PlacesModel:
@@ -105,6 +117,13 @@ def load_xgboost_booster(jar_name: str, resource_path: str):
     return booster
 
 
+def check_jar_booster_version(jar: zipfile.ZipFile, resource_path: str) -> None:
+    """Check on the driver that the installed XGBoost can read the booster at ``resource_path``."""
+    import xgboost
+
+    check_xgboost_version(jar.read(resource_path), xgboost.__version__)
+
+
 def check_xgboost_version(model_bytes: bytes, installed_version: str) -> None:
     """Verify that ``installed_version`` can read the JSON booster ``model_bytes``.
 
@@ -125,13 +144,23 @@ def check_xgboost_version(model_bytes: bytes, installed_version: str) -> None:
 
 
 @cache
-def load_name_idf_sketch(jar_name: str) -> tuple[CountMinSketch, int]:
-    """Load the name token sketch and its document count from the jar."""
-    table = pq.read_table(
-        io.BytesIO(_read_jar_resource(NAME_SKETCH_RESOURCE, jar_name))
-    )
+def load_count_min_sketch(
+    jar_name: str, resource_path: str
+) -> tuple[CountMinSketch, int]:
+    """Load a Count-Min Sketch and its document count from the shipped jar."""
+    table = pq.read_table(io.BytesIO(_read_jar_resource(resource_path, jar_name)))
     row = table.to_pylist()[0]
     return CountMinSketch(row["cms_bytes"]), row["num_docs"]
+
+
+def load_name_idf_sketch(jar_name: str) -> tuple[CountMinSketch, int]:
+    """Load the name token sketch and its document count from the jar."""
+    return load_count_min_sketch(jar_name, NAME_SKETCH_RESOURCE)
+
+
+def compute_token_idf(sketch: CountMinSketch, num_documents: int, token: str) -> float:
+    """Compute the inverse document frequency of ``token``."""
+    return math.log(num_documents / max(1, sketch.estimate_count(token))) + 1.0
 
 
 def compute_name_idf(
@@ -139,10 +168,31 @@ def compute_name_idf(
 ) -> dict[str, float]:
     """Compute inverse document frequency for each distinct token, or an empty map for null."""
     return {
-        token: math.log(num_documents / max(1, sketch.estimate_count(token))) + 1.0
+        token: compute_token_idf(sketch, num_documents, token)
         for token in tokens or ()
         if token is not None
     }
+
+
+_TOKEN_IDF_CACHE_SIZE = 100_000
+
+
+@cache
+def load_token_idf_lookups(jar_name: str) -> features.TokenIdfLookups:
+    """Return lazy, cached name and address token IDF lookups backed by the shipped jar."""
+
+    def bind_token_idf(resource_path: str) -> Callable[[str], float]:
+        @lru_cache(maxsize=_TOKEN_IDF_CACHE_SIZE)
+        def compute_idf(token: str) -> float:
+            sketch, num_documents = load_count_min_sketch(jar_name, resource_path)
+            return compute_token_idf(sketch, num_documents, token)
+
+        return compute_idf
+
+    return features.TokenIdfLookups(
+        compute_name_idf=bind_token_idf(NAME_SKETCH_RESOURCE),
+        compute_address_idf=bind_token_idf(ADDRESS_SKETCH_RESOURCE),
+    )
 
 
 def bind_name_idf_udf(jar_name: str) -> Callable[[Column], Column]:
@@ -154,14 +204,23 @@ def bind_name_idf_udf(jar_name: str) -> Callable[[Column], Column]:
     return F.udf(compute_idf_map, MapType(StringType(), DoubleType(), False))
 
 
+def _build_feature_matrix(feature_columns: Sequence[pd.Series]):
+    import numpy as np
+
+    return np.column_stack(feature_columns).astype(np.float32)
+
+
 def predict_match_probability(
     booster, feature_columns: Sequence[pd.Series]
 ) -> pd.Series:
     """Predict the positive-class probability for each row, treating NaN as missing."""
     import numpy as np
 
-    matrix = np.column_stack(feature_columns).astype(np.float32)
-    return pd.Series(booster.inplace_predict(matrix).astype(np.float64))
+    return pd.Series(
+        booster.inplace_predict(_build_feature_matrix(feature_columns)).astype(
+            np.float64
+        )
+    )
 
 
 def bind_match_probability_udf(
@@ -180,4 +239,48 @@ def bind_match_probability_udf(
         )
 
     udf = F.pandas_udf(score_batch, DoubleType())
+    return lambda feature_inputs: udf(*feature_inputs)
+
+
+MARGIN_COLUMN = "margin"
+PROBABILITY_COLUMN = "probability"
+
+
+def predict_margin_and_probability(
+    booster, feature_columns: Sequence[pd.Series]
+) -> pd.DataFrame:
+    """Predict the raw margin and positive-class probability for each row as doubles."""
+    import numpy as np
+
+    matrix = _build_feature_matrix(feature_columns)
+    return pd.DataFrame(
+        {
+            MARGIN_COLUMN: booster.inplace_predict(matrix, predict_type="margin"),
+            PROBABILITY_COLUMN: booster.inplace_predict(matrix),
+        }
+    ).astype(np.float64)
+
+
+def bind_margin_and_probability_udf(
+    jar_name: str, resource_path: str
+) -> Callable[[list[Column]], Column]:
+    """Bind ``predict_margin_and_probability`` as a pandas UDF using the shipped booster.
+
+    Args:
+        jar_name: File name of the shipped model jar.
+        resource_path: Path to the booster inside the jar.
+    """
+
+    def score_batch(*feature_columns: pd.Series) -> pd.DataFrame:
+        return predict_margin_and_probability(
+            load_xgboost_booster(jar_name, resource_path), feature_columns
+        )
+
+    schema = StructType(
+        [
+            StructField(MARGIN_COLUMN, DoubleType()),
+            StructField(PROBABILITY_COLUMN, DoubleType()),
+        ]
+    )
+    udf = F.pandas_udf(score_batch, schema, F.PandasUDFType.SCALAR)
     return lambda feature_inputs: udf(*feature_inputs)

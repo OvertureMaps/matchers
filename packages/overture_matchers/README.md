@@ -12,19 +12,15 @@ Matchers assign IDs. Each matcher compares incoming records from a data provider
 ## Install
 
 ```sh
-uv add overture-matchers
+uv add 'overture-matchers[places]'
 ```
+
+The `places` extra installs NumPy, RapidFuzz and XGBoost for the places job.
 
 PySpark and Sedona are not runtime dependencies, because Spark platforms provide both. Other environments, such as local runs, need PySpark and Sedona installed alongside the package. The package's tests run against these versions:
 
 ```sh
-uv add overture-matchers 'pyspark[sql]==3.5.4' apache-sedona==1.8.1
-```
-
-The places job also needs NumPy and XGBoost, which the `places` extra installs:
-
-```sh
-uv add 'overture-matchers[places]'
+uv add 'overture-matchers[places]' 'pyspark[sql]==3.5.4' apache-sedona==1.9.1
 ```
 
 Local Spark sessions also need Java 17.
