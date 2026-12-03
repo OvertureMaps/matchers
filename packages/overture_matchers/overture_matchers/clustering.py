@@ -48,8 +48,8 @@ def compute_connected_components(edges: DataFrame) -> DataFrame:
     Runs the GraphFrames JVM class through py4j, so only the GraphFrames jar
     has to be on the classpath, and Spark Connect is not supported. The
     SparkContext needs a checkpoint directory when GraphFrames 0.8.3 is first
-    on the classpath, and the session needs ``CONNECTED_COMPONENTS_CONF`` until
-    the result is written.
+    on the classpath. The session runs with ``CONNECTED_COMPONENTS_CONF`` until
+    the result is checkpointed, and then gets its previous settings back.
 
     Args:
         edges: ``src`` and ``dst`` vertex IDs.
@@ -60,20 +60,32 @@ def compute_connected_components(edges: DataFrame) -> DataFrame:
         compare components by membership.
     """
     spark: SparkSession = edges.sparkSession
-    # GraphFrames 0.10.0 reads conf from SparkSession.getActiveSession, which
-    # is thread-local in the JVM and can be unset on a fresh Py4J thread.
-    # PySpark has no public way to set it, and GraphFrames ships only as a jar.
-    jvm = spark._jvm  # noqa: SLF001
-    jvm.org.apache.spark.sql.SparkSession.setActiveSession(
-        spark._jsparkSession  # noqa: SLF001
-    )
-    vertices = (
-        edges.select(F.col("src").alias("id"))
-        .union(edges.select(F.col("dst").alias("id")))
-        .distinct()
-    )
-    graph = jvm.org.graphframes.GraphFrame(
-        vertices._jdf,  # noqa: SLF001
-        edges._jdf,  # noqa: SLF001
-    )
-    return DataFrame(graph.connectedComponents().run(), spark)
+    saved_conf = {key: spark.conf.get(key, None) for key in CONNECTED_COMPONENTS_CONF}
+    for key, value in CONNECTED_COMPONENTS_CONF.items():
+        spark.conf.set(key, value)
+    try:
+        # GraphFrames 0.10.0 reads conf from SparkSession.getActiveSession, which
+        # is thread-local in the JVM and can be unset on a fresh Py4J thread.
+        # PySpark has no public way to set it, and GraphFrames ships only as a jar.
+        jvm = spark._jvm  # noqa: SLF001
+        jvm.org.apache.spark.sql.SparkSession.setActiveSession(
+            spark._jsparkSession  # noqa: SLF001
+        )
+        vertices = (
+            edges.select(F.col("src").alias("id"))
+            .union(edges.select(F.col("dst").alias("id")))
+            .distinct()
+        )
+        graph = jvm.org.graphframes.GraphFrame(
+            vertices._jdf,  # noqa: SLF001
+            edges._jdf,  # noqa: SLF001
+        )
+        # Checkpoint eagerly so the components are computed before AQE comes back
+        # on (graphframes/graphframes#453).
+        return DataFrame(graph.connectedComponents().run(), spark).localCheckpoint()
+    finally:
+        for key, value in saved_conf.items():
+            if value is None:
+                spark.conf.unset(key)
+            else:
+                spark.conf.set(key, value)

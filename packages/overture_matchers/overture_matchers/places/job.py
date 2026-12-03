@@ -19,7 +19,6 @@ from pyspark import StorageLevel
 from pyspark.sql import functions as F
 
 from overture_matchers import ids
-from overture_matchers.clustering import CONNECTED_COMPONENTS_CONF
 from overture_matchers.core import io
 from overture_matchers.core.config import RunConfig, rewrite_s3_to_s3a
 from overture_matchers.core.libpostal import ship_libpostal_data_to_workers
@@ -95,8 +94,6 @@ FEATURE_TYPE = "place"
 THEME = "places"
 # GraphFrames 0.8.3 built for Spark 3.5. It has no dependencies beyond Spark.
 PACKAGES = ("graphframes:graphframes:0.8.3-spark3.5-s_2.12",)
-# Session settings for the whole job, so fresh and resumed runs plan alike.
-JOB_CONF = {**SPATIAL_JOIN_CONF, **CONNECTED_COMPONENTS_CONF}
 
 
 def setup(
@@ -319,7 +316,8 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         raise ValueError("places needs the modelJar param")
     # GraphFrames connected components needs a checkpoint directory.
     spark.sparkContext.setCheckpointDir(io.run_uri(config.output_path, "checkpoints"))
-    for key, value in JOB_CONF.items():
+    # Set once for the whole job, so fresh and resumed runs plan stages alike.
+    for key, value in SPATIAL_JOIN_CONF.items():
         spark.conf.set(key, value)
     set_default_shuffle_partitions(spark)
     raw = RawInputs(

@@ -15,6 +15,7 @@ from overture_matchers.core.stages import (
     SetupOutput,
 )
 from overture_matchers.places import job
+from overture_matchers.places.blocking import SPATIAL_JOIN_CONF
 from overture_matchers.places.metrics.inputs import PlacesMetricInputs
 
 
@@ -44,7 +45,7 @@ def params(spark, tmp_path):
 
 @pytest.fixture
 def restore_job_conf(spark):
-    saved = {key: spark.conf.get(key, None) for key in job.JOB_CONF}
+    saved = {key: spark.conf.get(key, None) for key in SPATIAL_JOIN_CONF}
     yield
     for key, value in saved.items():
         if value is None:
@@ -81,7 +82,8 @@ def test_job_writes_config_then_stops_at_first_stub(
     assert isinstance(result.exception, NotImplementedError)
     assert (tmp_path / "run" / "config.json").is_file()
     assert "/run/checkpoints/" in spark.sparkContext.getCheckpointDir()
-    assert {key: spark.conf.get(key) for key in job.JOB_CONF} == job.JOB_CONF
+    assert {key: spark.conf.get(key) for key in SPATIAL_JOIN_CONF} == SPATIAL_JOIN_CONF
+    assert spark.conf.get("spark.sql.adaptive.enabled") == "true"
     assert "matching" in str(result.exception)
     assert not (tmp_path / "run" / "_completed_stages" / "matching").exists()
 
