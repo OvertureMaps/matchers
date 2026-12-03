@@ -14,7 +14,7 @@ import json
 import math
 import zipfile
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -174,11 +174,15 @@ def compute_name_idf(
     }
 
 
+_TOKEN_IDF_CACHE_SIZE = 100_000
+
+
 @cache
 def load_token_idf_lookups(jar_name: str) -> features.TokenIdfLookups:
-    """Return lazy name and address token IDF lookups backed by the shipped jar."""
+    """Return lazy, cached name and address token IDF lookups backed by the shipped jar."""
 
     def bind_token_idf(resource_path: str) -> Callable[[str], float]:
+        @lru_cache(maxsize=_TOKEN_IDF_CACHE_SIZE)
         def compute_idf(token: str) -> float:
             sketch, num_documents = load_count_min_sketch(jar_name, resource_path)
             return compute_token_idf(sketch, num_documents, token)

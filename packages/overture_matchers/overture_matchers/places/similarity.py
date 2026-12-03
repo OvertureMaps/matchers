@@ -196,8 +196,11 @@ def get_tfidf_overlap(
     smaller = min(len(left_set), len(right_set))
     if smaller == 0:
         return 0.0
-    shared = [token for token in left_set if token in right_set]
-    return sum(map(compute_idf, shared)) / smaller
+    total = 0.0
+    for token in left_set:
+        if token in right_set:
+            total += compute_idf(token)
+    return total / smaller
 
 
 def compute_residual_idf_max(

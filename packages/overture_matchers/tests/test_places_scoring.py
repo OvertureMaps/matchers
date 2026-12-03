@@ -459,8 +459,61 @@ def test_load_token_idf_lookups_reads_the_jar(scoring_jar, monkeypatch):
     assert loaded == []
     assert lookups.compute_name_idf("rare") == pytest.approx(math.log(100) + 1)
     assert loaded == [model.NAME_SKETCH_RESOURCE]
+    # Repeated lookups reuse the per-worker LRU cache without re-probing the sketch.
+    assert lookups.compute_name_idf("rare") == pytest.approx(math.log(100) + 1)
+    assert loaded == [model.NAME_SKETCH_RESOURCE]
     assert lookups.compute_address_idf("cafe") == 1.0
     assert loaded == [model.NAME_SKETCH_RESOURCE, model.ADDRESS_SKETCH_RESOURCE]
+
+
+def test_score_pairs_computes_non_null_name_cosine_from_cache(spark, pair):
+    def compute_sha256(text):
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    name_cache = spark.createDataFrame(
+        [
+            ("name", compute_sha256("blue cafe"), bytes([127, 0])),
+            ("name", compute_sha256("blue cafes"), bytes([63, 110])),
+        ],
+        "field_type string, input_hash string, embedding binary",
+    )
+    scorer = build_stand_in_scorer(("name_cosine_similarity",))
+    (row,) = score_pairs(pair, scorer, name_cache).collect()
+    assert row.name_cosine_similarity == pytest.approx(63 / 127)
+
+
+def test_stripped_name_features_read_stripped_columns(spark):
+    left = build_scored_place_side(
+        "a",
+        "alpha store",
+        0.0,
+        name_clean_stripped="zeta hub",
+        name_clean_stripped_tokens=["zeta", "hub"],
+    )
+    right = build_scored_place_side(
+        "b",
+        "beta market",
+        0.0,
+        name_clean_stripped="zeta hub",
+        name_clean_stripped_tokens=["zeta", "hub"],
+    )
+    scorer = build_stand_in_scorer(
+        (
+            "name_similarity",
+            "name_similarity_stripped",
+            "name_jaccard_similarity_stripped",
+            "name_prefix_score_stripped",
+            "name_suffix_score_stripped",
+        )
+    )
+    (row,) = score_pairs(
+        build_pair_dataframe(spark, left, right), scorer, None
+    ).collect()
+    assert row.name_similarity < 0.5
+    assert row.name_similarity_stripped == 1.0
+    assert row.name_jaccard_similarity_stripped == 1.0
+    assert row.name_prefix_score_stripped == 1.0
+    assert row.name_suffix_score_stripped == 1.0
 
 
 def test_token_similarity_claims_each_token_once():
