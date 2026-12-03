@@ -38,6 +38,7 @@ body:
         - data science
         - dev ops
         - engineering
+        - product
     validations:
       required: false
   - type: textarea
