@@ -92,8 +92,6 @@ if TYPE_CHECKING:
 
 FEATURE_TYPE = "place"
 THEME = "places"
-# GraphFrames 0.8.3 built for Spark 3.5. It only depends on Spark.
-PACKAGES = ("graphframes:graphframes:0.8.3-spark3.5-s_2.12",)
 
 
 def setup(
@@ -314,8 +312,6 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         raise ValueError(f"input and baseline need a {FEATURE_TYPE!r} entry")
     if config.model_jar is None:
         raise ValueError("places needs the modelJar param")
-    # GraphFrames connected components needs a checkpoint directory.
-    spark.sparkContext.setCheckpointDir(io.run_uri(config.output_path, "checkpoints"))
     # Set once for the whole job, so fresh and resumed runs plan stages alike.
     for key, value in SPATIAL_JOIN_CONF.items():
         spark.conf.set(key, value)
@@ -384,4 +380,4 @@ class PlacesMatchingJob(SparkSedonaJob):
 
 
 if __name__ == "__main__":
-    run_local(run, sys.argv[1], packages=PACKAGES)
+    run_local(run, sys.argv[1])

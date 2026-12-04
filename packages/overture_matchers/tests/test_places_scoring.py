@@ -551,10 +551,10 @@ MATCHES_COLUMN_TYPES = {
 
 
 def test_matching_writes_checkpoints_and_matches_with_the_jar_engines(
-    graph_session, scoring_jar, cache, tmp_path
+    spark, scoring_jar, cache, tmp_path
 ):
     candidates = build_places_dataframe(
-        graph_session,
+        spark,
         [
             build_place_record("b", "blue cafe", 0.0, 0.0),
             build_place_record("c", "blue cafe", 0.0, 0.001),
@@ -565,18 +565,16 @@ def test_matching_writes_checkpoints_and_matches_with_the_jar_engines(
         F.when(F.col("id") == "h", F.array(F.lit("a"))).cast("array<string>"),
     )
     baseline = build_places_dataframe(
-        graph_session, [build_place_record("a", "red bar", 0.0, 0.0005)]
+        spark, [build_place_record("a", "red bar", 0.0, 0.0005)]
     )
     out = job.matching(
         SetupOutput(candidates, baseline), scoring_jar, str(tmp_path), CACHE
     )
     for name in ("blocking", "scores"):
-        written = stage_io.read_output(
-            graph_session, str(tmp_path), name, job.FEATURE_TYPE
-        )
+        written = stage_io.read_output(spark, str(tmp_path), name, job.FEATURE_TYPE)
         assert {(row.id, row.base_id) for row in written.collect()} == {("b", "c")}
     validated = stage_io.read_output(
-        graph_session, str(tmp_path), "matches_validated", job.FEATURE_TYPE
+        spark, str(tmp_path), "matches_validated", job.FEATURE_TYPE
     )
     assert {(row.id, row.base_id) for row in validated.collect()} == {
         ("b", "c"),

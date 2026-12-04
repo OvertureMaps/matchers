@@ -173,7 +173,7 @@ def test_build_no_match_rows_covers_candidates_in_no_pair(spark):
     assert len({row.cluster_id for row in rows}) == 2
 
 
-def test_build_match_results_clusters_connected_pairs(spark, graph_session, tmp_path):
+def test_build_match_results_clusters_connected_pairs(spark, tmp_path):
     candidates = spark.createDataFrame(
         [("c1", "p"), ("c2", "p"), ("c3", "p")], "id string, provider string"
     )
@@ -196,7 +196,7 @@ def test_build_match_results_clusters_connected_pairs(spark, graph_session, tmp_
     assert [row.id for row in rows if row.match_type == "nomatch"] == ["c3"]
 
 
-def test_build_match_results_without_pairs_returns_all_no_match(spark, graph_session):
+def test_build_match_results_without_pairs_returns_all_no_match(spark):
     candidates = spark.createDataFrame([("c1", "p")], "id string, provider string")
     out = build_match_results(build_accepted_pairs(spark), candidates).collect()
     assert [(row.id, row.match_type) for row in out] == [("c1", "nomatch")]

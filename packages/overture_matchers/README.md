@@ -45,7 +45,7 @@ python -m overture_matchers.places.job params.json
 }
 ```
 
-The first local run downloads the Sedona, GraphFrames and hadoop-aws jars from Maven into `~/.ivy2` (about 750 MB).
+The first local run downloads the Sedona and hadoop-aws jars from Maven into `~/.ivy2` (about 750 MB).
 
 Every job param and the run folder layout are in the [run reference](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_matchers/docs/run-reference.md).
 

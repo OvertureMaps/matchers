@@ -8,10 +8,6 @@ On top of the required params, `input` and `baseline` each need a `place` entry,
 
 The job needs the `places` extra (`overture-matchers[places]`), which installs NumPy, RapidFuzz and XGBoost. The booster loads on the driver and on every Python worker, and a worker whose XGBoost version differs from the booster's fails the check.
 
-The job needs GraphFrames on the Spark session. Local runs add GraphFrames from the Maven coordinates in `job.PACKAGES`. Runs on managed platforms do not, so the deployments have to supply the package.
-
-GraphFrames connected components needs a Spark checkpoint directory, so the job sets the directory to `checkpoints/` in the run folder.
-
 ## Stages
 
 The stages run in order. Each stage's outputs feed the next stage, and later stages also read the outputs of earlier stages.

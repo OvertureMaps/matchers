@@ -4,15 +4,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from overture_matchers.prematch import BASELINE, CANDIDATE
-
-if TYPE_CHECKING:
-    from pyspark.sql import SparkSession
 
 MATCH = "match"
 NO_MATCH = "nomatch"
@@ -32,24 +27,14 @@ MATCH_RESULT_COLUMNS = (
     "match_sub_type",
     "base_active",
 )
-# Session settings ``compute_connected_components`` needs. GraphFrames 0.8.3 on
-# Spark 3.5 drops edges under adaptive execution (graphframes/graphframes#453),
-# and Sedona 1.8.1's shaded GraphFrames 0.10.0 falls back to slow RDD
-# checkpoints unless local checkpoints are enabled.
-CONNECTED_COMPONENTS_CONF = {
-    "spark.sql.adaptive.enabled": "false",
-    "spark.graphframes.useLocalCheckpoints": "true",
-}
 
 
 def compute_connected_components(edges: DataFrame) -> DataFrame:
     """Compute the connected component of every vertex in ``edges``.
 
-    Runs the GraphFrames JVM class through py4j, so only the GraphFrames jar
-    has to be on the classpath. The SparkContext needs a checkpoint directory
-    when GraphFrames 0.8.3 is first on the classpath. The session runs with
-    ``CONNECTED_COMPONENTS_CONF`` until the result is checkpointed, and then
-    gets its previous settings back.
+    Runs GraphFrames ``connectedComponents`` through py4j using the
+    GraphFrames 0.11.0 bundled with Sedona 1.9.1, with local checkpoints
+    enabled so Spark does not require a checkpoint directory.
 
     Args:
         edges: ``src`` and ``dst`` vertex IDs.
@@ -59,33 +44,17 @@ def compute_connected_components(edges: DataFrame) -> DataFrame:
         component. Its value depends on the vertices' partition order, so
         compare components by membership.
     """
-    spark: SparkSession = edges.sparkSession
-    saved_conf = {key: spark.conf.get(key, None) for key in CONNECTED_COMPONENTS_CONF}
-    for key, value in CONNECTED_COMPONENTS_CONF.items():
-        spark.conf.set(key, value)
-    try:
-        # Bind this SparkSession to the current JVM thread so GraphFrames sees
-        # the conf changes above when it calls SparkSession.getActiveSession().
-        # Without this, a fresh Py4J thread can have an unset active session.
-        jvm = spark._jvm  # noqa: SLF001
-        jvm.org.apache.spark.sql.SparkSession.setActiveSession(
-            spark._jsparkSession  # noqa: SLF001
-        )
-        vertices = (
-            edges.select(F.col("src").alias("id"))
-            .union(edges.select(F.col("dst").alias("id")))
-            .distinct()
-        )
-        graph = jvm.org.graphframes.GraphFrame(
-            vertices._jdf,  # noqa: SLF001
-            edges._jdf,  # noqa: SLF001
-        )
-        # Checkpoint eagerly so the components are computed before AQE comes back
-        # on (graphframes/graphframes#453).
-        return DataFrame(graph.connectedComponents().run(), spark).localCheckpoint()
-    finally:
-        for key, value in saved_conf.items():
-            if value is None:
-                spark.conf.unset(key)
-            else:
-                spark.conf.set(key, value)
+    spark = edges.sparkSession
+    vertices = (
+        edges.select(F.col("src").alias("id"))
+        .union(edges.select(F.col("dst").alias("id")))
+        .distinct()
+    )
+    graph = spark._jvm.org.graphframes.GraphFrame(  # noqa: SLF001
+        vertices._jdf,  # noqa: SLF001
+        edges._jdf,  # noqa: SLF001
+    )
+    return DataFrame(
+        graph.connectedComponents().setUseLocalCheckpoints(True).run(),
+        spark,
+    )

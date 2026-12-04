@@ -36,7 +36,6 @@ Every run writes zstd parquet under `outputPath`, one folder per output and feat
   config.json                                     the run's settings, the libpostal data dir and library versions
   <output>/type=<feature_type>/                   one stage output
   _completed_stages/<stage>/type=<feature_type>   marker written after a stage's outputs
-  checkpoints/                                    Spark checkpoint directory
   places_matcher_model/                           places only: the model's reference dataset, copied from a model jar
 ```
 
