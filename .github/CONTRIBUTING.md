@@ -18,7 +18,7 @@ uvx pre-commit install -c .github/.pre-commit-config.yaml   # optional: runs ruf
 
 If Java 17 is not your default JVM, point `JAVA_HOME` at it, for example `export JAVA_HOME=/opt/homebrew/opt/openjdk@17` on macOS with Homebrew.
 
-The first test run downloads the Sedona, GraphFrames and hadoop-aws jars from Maven into `~/.ivy2` (about 750 MB). Later runs reuse them.
+The first test run downloads the Sedona and hadoop-aws jars from Maven into `~/.ivy2` (about 750 MB). Later runs reuse them.
 
 ## Tests and lint
 

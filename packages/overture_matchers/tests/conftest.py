@@ -15,8 +15,6 @@ import pytest
 import xgboost
 from overture_spark import SparkPlatform, getSparkSedonaSession
 
-from overture_matchers.places.job import PACKAGES
-
 # Optional private inputs. Tests that need them skip when they are unset.
 MODEL_JAR = os.environ.get("PLACES_MATCHER_MODEL_JAR")
 LIBPOSTAL_DATA = os.environ.get("LIBPOSTAL_DATA_DIR")
@@ -48,7 +46,6 @@ def spark():
     os.environ["PYSPARK_PYTHON"] = sys.executable
     session = getSparkSedonaSession(
         spark_platform=SparkPlatform.LOCAL,
-        extra_packages=list(PACKAGES),
         extra_spark_conf={
             "spark.master": "local[1]",
             "spark.app.name": "overture-matchers-tests",
