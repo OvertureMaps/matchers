@@ -46,10 +46,10 @@ def compute_connected_components(edges: DataFrame) -> DataFrame:
     """Compute the connected component of every vertex in ``edges``.
 
     Runs the GraphFrames JVM class through py4j, so only the GraphFrames jar
-    has to be on the classpath, and Spark Connect is not supported. The
-    SparkContext needs a checkpoint directory when GraphFrames 0.8.3 is first
-    on the classpath. The session runs with ``CONNECTED_COMPONENTS_CONF`` until
-    the result is checkpointed, and then gets its previous settings back.
+    has to be on the classpath. The SparkContext needs a checkpoint directory
+    when GraphFrames 0.8.3 is first on the classpath. The session runs with
+    ``CONNECTED_COMPONENTS_CONF`` until the result is checkpointed, and then
+    gets its previous settings back.
 
     Args:
         edges: ``src`` and ``dst`` vertex IDs.
@@ -64,9 +64,9 @@ def compute_connected_components(edges: DataFrame) -> DataFrame:
     for key, value in CONNECTED_COMPONENTS_CONF.items():
         spark.conf.set(key, value)
     try:
-        # GraphFrames 0.10.0 reads conf from SparkSession.getActiveSession, which
-        # is thread-local in the JVM and can be unset on a fresh Py4J thread.
-        # PySpark has no public way to set it, and GraphFrames ships only as a jar.
+        # Bind this SparkSession to the current JVM thread so GraphFrames sees
+        # the conf changes above when it calls SparkSession.getActiveSession().
+        # Without this, a fresh Py4J thread can have an unset active session.
         jvm = spark._jvm  # noqa: SLF001
         jvm.org.apache.spark.sql.SparkSession.setActiveSession(
             spark._jsparkSession  # noqa: SLF001

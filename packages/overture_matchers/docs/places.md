@@ -29,11 +29,13 @@ flowchart LR
 | Stage | Does | Outputs |
 | --- | --- | --- |
 | `setup` | Normalizes candidates and baseline, and attaches history matches when `matchHistory` is true. | `candidates`, `baseline` |
-| `matching` | Pairs every candidate without history matches with the baseline and the other candidates, keeps the pairs the blocking model accepts, and scores those pairs. | `blocking`, `scores` |
+| `matching` | Pairs every candidate without history matches with the baseline and the other candidates, keeps the pairs the blocking model accepts, scores them, and clusters the accepted pairs into matches and singletons. | `blocking`, `scores`, `matches_validated` (when `outputDebug` is true), `matches` |
 | `assign_ids` | Selects the best match in each cluster and assigns GERS IDs. | `final`, `fallout`, `idMap` |
 | `metrics` | Counts matches and churn. | `metrics` |
 
 `blocking` holds one row per kept pair. Each pair is a baseline record and a candidate, or two candidates, within the model's radius of each other. Rows carry both records' ids, providers and record types, and the columns the later features read.
+
+`matches` holds one row per accepted pair, grouped into connected components with `cluster_id`, plus one `nomatch` row for each unpaired candidate. When `outputDebug` is true, `matching` also writes the accepted pairs to `matches_validated` before clustering.
 
 The job sets `spark.sql.shuffle.partitions` to 1,920 when the session leaves it unset. Sedona's distance join also needs the spatial join settings the job applies at startup.
 

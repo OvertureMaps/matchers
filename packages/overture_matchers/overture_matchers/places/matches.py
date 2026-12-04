@@ -23,23 +23,6 @@ from overture_matchers.prematch import BASELINE, CANDIDATE
 if TYPE_CHECKING:
     from pyspark.sql import Column, DataFrame
 
-SCORED_PAIR_COLUMN_TYPES = {
-    "id": "string",
-    "record_type": "string",
-    "base_id": "string",
-    "base_record_type": "string",
-    "composite_score": "double",
-    "prediction": "int",
-    "provider": "string",
-    "base_provider": "string",
-}
-# Paired sides that swap so the candidate lands on the ``id`` side.
-SWAPPED_SIDE_COLUMNS = (
-    ("id", "base_id"),
-    ("record_type", "base_record_type"),
-    ("provider", "base_provider"),
-)
-
 
 def select_accepted_pairs(scores: DataFrame, history_pairs: DataFrame) -> DataFrame:
     """Select scored pairs and history pairs with ``prediction`` of at least 1.
@@ -49,11 +32,22 @@ def select_accepted_pairs(scores: DataFrame, history_pairs: DataFrame) -> DataFr
         history_pairs: History pairs, with the scored-pair columns.
 
     Returns:
-        The scored-pair columns, cast to ``SCORED_PAIR_COLUMN_TYPES``.
+        Accepted pairs with the eight scored-pair columns cast to their
+        expected types.
     """
+    scored_pair_column_types = {
+        "id": "string",
+        "record_type": "string",
+        "base_id": "string",
+        "base_record_type": "string",
+        "composite_score": "double",
+        "prediction": "int",
+        "provider": "string",
+        "base_provider": "string",
+    }
     columns = [
         F.col(column_name).cast(column_type).alias(column_name)
-        for column_name, column_type in SCORED_PAIR_COLUMN_TYPES.items()
+        for column_name, column_type in scored_pair_column_types.items()
     ]
     return (
         scores.select(*columns)
@@ -102,20 +96,28 @@ def build_clustered_match_rows(
 ) -> DataFrame:
     """Build one MATCH row per accepted pair, in the cluster of its ``id``.
 
+    Blocking self-joins on ``id < base_id``, so baseline-candidate pairs can
+    arrive with the baseline record on the ``id`` side. This function swaps
+    those pairs so candidates always land on ``id`` and baseline records on
+    ``base_id``, as downstream ID selection expects.
+
     Args:
         accepted_pairs: Accepted pairs, in the scored-pair columns.
         components: ``id`` and ``component`` for every ID in ``accepted_pairs``.
 
     Returns:
-        ``matches`` rows. A baseline-candidate pair swaps sides, so the
-        candidate is on the ``id`` side.
+        ``matches`` rows for all accepted pairs.
     """
     aliased_pairs = accepted_pairs.alias("pairs")
     should_swap = (F.col("pairs.record_type") == BASELINE) & (
         F.col("pairs.base_record_type") == CANDIDATE
     )
     sides = {}
-    for left_column, right_column in SWAPPED_SIDE_COLUMNS:
+    for left_column, right_column in (
+        ("id", "base_id"),
+        ("record_type", "base_record_type"),
+        ("provider", "base_provider"),
+    ):
         sides[left_column] = F.when(
             should_swap, F.col(f"pairs.{right_column}")
         ).otherwise(F.col(f"pairs.{left_column}"))
@@ -150,13 +152,20 @@ def build_no_match_rows(candidates: DataFrame, accepted_pairs: DataFrame) -> Dat
 
     Args:
         candidates: Candidates with ``id`` and ``provider``.
-        accepted_pairs: Accepted pairs. An ID on either side counts as paired.
+        accepted_pairs: Accepted pairs. A candidate ID on either side counts as
+            paired.
 
     Returns:
-        ``matches`` rows with no baseline side and a score of 0.
+        ``matches`` rows without a baseline side and a score of 0.
     """
-    paired_ids = accepted_pairs.select("id").union(
-        accepted_pairs.select(F.col("base_id").alias("id"))
+    paired_ids = (
+        accepted_pairs.where(F.col("record_type") == CANDIDATE)
+        .select("id")
+        .union(
+            accepted_pairs.where(F.col("base_record_type") == CANDIDATE).select(
+                F.col("base_id").alias("id")
+            )
+        )
     )
     columns = {
         "id": F.col("id"),
@@ -191,7 +200,7 @@ def build_match_results(accepted_pairs: DataFrame, candidates: DataFrame) -> Dat
         candidates: Every candidate, with ``id`` and ``provider``.
 
     Returns:
-        NO_MATCH rows, then MATCH rows. Unpaired baseline records get no row.
+        NO_MATCH rows, then MATCH rows. Unpaired baseline records don't get a row.
     """
     edges = accepted_pairs.select(
         F.col("id").alias("src"), F.col("base_id").alias("dst")

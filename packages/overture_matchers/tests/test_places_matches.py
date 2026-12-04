@@ -8,7 +8,6 @@ from pyspark.sql import functions as F
 
 from overture_matchers.clustering import MATCH_RESULT_COLUMNS
 from overture_matchers.places.matches import (
-    SCORED_PAIR_COLUMN_TYPES,
     build_clustered_match_rows,
     build_match_results,
     build_no_match_rows,
@@ -16,9 +15,19 @@ from overture_matchers.places.matches import (
 )
 from overture_matchers.prematch import BASELINE, CANDIDATE
 
+EXPECTED_SCORED_PAIR_DTYPES = {
+    "id": "string",
+    "record_type": "string",
+    "base_id": "string",
+    "base_record_type": "string",
+    "composite_score": "double",
+    "prediction": "int",
+    "provider": "string",
+    "base_provider": "string",
+}
 PAIR_SCHEMA = ", ".join(
     f"{column_name} {column_type}"
-    for column_name, column_type in SCORED_PAIR_COLUMN_TYPES.items()
+    for column_name, column_type in EXPECTED_SCORED_PAIR_DTYPES.items()
 )
 
 
@@ -66,7 +75,7 @@ def test_select_accepted_pairs_keeps_predicted_matches_and_history(spark):
         [("e", CANDIDATE, "f", BASELINE, 1.0, 1, "p", "p")], PAIR_SCHEMA
     )
     out = select_accepted_pairs(scores, history_pairs)
-    assert dict(out.dtypes) == SCORED_PAIR_COLUMN_TYPES
+    assert dict(out.dtypes) == EXPECTED_SCORED_PAIR_DTYPES
     assert sorted(row.id for row in out.collect()) == ["a", "e"]
 
 
@@ -141,7 +150,10 @@ def test_build_no_match_rows_covers_candidates_in_no_pair(spark):
         "id string, provider string",
     )
     accepted_pairs = build_accepted_pairs(
-        spark, ("c1", CANDIDATE, "b1", BASELINE), ("b2", BASELINE, "c2", CANDIDATE)
+        spark,
+        ("c1", CANDIDATE, "b1", BASELINE),
+        ("b2", BASELINE, "c2", CANDIDATE),
+        ("c3", BASELINE, "b3", BASELINE),
     )
     out = build_no_match_rows(candidates, accepted_pairs)
     assert out.columns == list(MATCH_RESULT_COLUMNS)

@@ -14,6 +14,7 @@ Params keep the Scala matchers' argument names, so Scala argument sets work unch
 | `provider` | Yes | The data provider of the incoming records. |
 | `baselineProvider` | No | Places only. The provider to stamp on a baseline that has no `provider` column, such as a Places release. Required when the baseline has no `provider` column, and an error when it has one. |
 | `matchHistory` | No | Whether candidates with history matches skip scoring. Defaults to `true`. Accepts a boolean or the strings `true` and `false`. |
+| `outputDebug` | No | Places only. Whether `matching` writes the `matches_validated` checkpoint. Defaults to `true`. Accepts a boolean or the strings `true` and `false`. |
 | `modelJar` | Places only | The `places-matcher-model` jar. |
 | `modelTestsJar` | No | Places only. The model's `-tests` jar, which holds the reference dataset. The `metrics` stage reads the reference dataset from this jar when the param is set, and from `modelJar` otherwise. |
 | `blockingResolution` | No | Places only. The quadkey zoom, from 1 to 23, for `blocking_keys` and `signature`. Defaults to 16. |

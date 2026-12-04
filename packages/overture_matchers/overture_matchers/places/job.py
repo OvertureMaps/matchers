@@ -92,7 +92,7 @@ if TYPE_CHECKING:
 
 FEATURE_TYPE = "place"
 THEME = "places"
-# GraphFrames 0.8.3 built for Spark 3.5. It has no dependencies beyond Spark.
+# GraphFrames 0.8.3 built for Spark 3.5. It only depends on Spark.
 PACKAGES = ("graphframes:graphframes:0.8.3-spark3.5-s_2.12",)
 
 
@@ -246,7 +246,7 @@ def matching(
     accepted_pairs = select_accepted_pairs(
         scores, generate_history_pairs(prepared.candidates)
     )
-    if output_debug:
+    if output_debug and output_path:
         accepted_pairs = io.checkpoint(
             accepted_pairs, output_path, "matches_validated", FEATURE_TYPE
         )
