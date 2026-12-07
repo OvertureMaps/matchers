@@ -535,7 +535,22 @@ def test_token_similarity_claims_each_token_once():
     assert similarity.compute_website_path_similarity(None, ["x.com"]) == -1.0
 
 
-def test_matching_writes_blocking_and_scores_with_the_jar_engines(
+MATCHES_COLUMN_TYPES = {
+    "id": "string",
+    "record_type": "string",
+    "base_id": "string",
+    "base_record_type": "string",
+    "composite_score": "double",
+    "match_type": "string",
+    "match_sub_type": "string",
+    "cluster_id": "string",
+    "base_active": "int",
+    "provider": "string",
+    "base_provider": "string",
+}
+
+
+def test_matching_writes_checkpoints_and_matches_with_the_jar_engines(
     spark, scoring_jar, cache, tmp_path
 ):
     candidates = build_places_dataframe(
@@ -552,13 +567,37 @@ def test_matching_writes_blocking_and_scores_with_the_jar_engines(
     baseline = build_places_dataframe(
         spark, [build_place_record("a", "red bar", 0.0, 0.0005)]
     )
-    with pytest.raises(NotImplementedError, match="clustering"):
-        job.matching(
-            SetupOutput(candidates, baseline), scoring_jar, str(tmp_path), CACHE
-        )
+    out = job.matching(
+        SetupOutput(candidates, baseline), scoring_jar, str(tmp_path), CACHE
+    )
     for name in ("blocking", "scores"):
-        out = stage_io.read_output(spark, str(tmp_path), name, job.FEATURE_TYPE)
-        assert {(row.id, row.base_id) for row in out.collect()} == {("b", "c")}
+        written = stage_io.read_output(spark, str(tmp_path), name, job.FEATURE_TYPE)
+        assert {(row.id, row.base_id) for row in written.collect()} == {("b", "c")}
+    validated = stage_io.read_output(
+        spark, str(tmp_path), "matches_validated", job.FEATURE_TYPE
+    )
+    assert {(row.id, row.base_id) for row in validated.collect()} == {
+        ("b", "c"),
+        ("h", "a"),
+    }
+    expected = {("b", "c", "candidate_candidate"), ("h", "a", "candidate_baseline")}
+    assert {
+        (row.id, row.base_id, row.match_sub_type) for row in out.matches.collect()
+    } == expected
+    assert dict(out.matches.dtypes) == MATCHES_COLUMN_TYPES
+    quiet = tmp_path / "quiet"
+    quiet_out = job.matching(
+        SetupOutput(candidates, baseline),
+        scoring_jar,
+        str(quiet),
+        CACHE,
+        output_debug=False,
+    )
+    assert {
+        (row.id, row.base_id, row.match_sub_type) for row in quiet_out.matches.collect()
+    } == expected
+    assert (quiet / "scores").exists()
+    assert not (quiet / "matches_validated").exists()
 
 
 def test_predict_margin_and_probability_matches_the_booster(scoring_jar):

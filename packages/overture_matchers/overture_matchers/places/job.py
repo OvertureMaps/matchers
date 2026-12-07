@@ -43,6 +43,7 @@ from overture_matchers.places.blocking import (
     repartition_by_pair_key,
     set_default_shuffle_partitions,
 )
+from overture_matchers.places.matches import build_match_results, select_accepted_pairs
 from overture_matchers.places.metrics import METRICS
 from overture_matchers.places.metrics.inputs import (
     PlacesMetricInputs,
@@ -82,6 +83,7 @@ from overture_matchers.places.scoring import (
     score_pairs,
 )
 from overture_matchers.places.selection import select_best_matches_and_fallout
+from overture_matchers.prematch import generate_history_pairs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -90,8 +92,6 @@ if TYPE_CHECKING:
 
 FEATURE_TYPE = "place"
 THEME = "places"
-# GraphFrames build. Its jar also carries the Python API.
-PACKAGES = ("graphframes:graphframes:0.8.3-spark3.4-s_2.12",)
 
 
 def setup(
@@ -185,6 +185,7 @@ def matching(
     model_jar: str,
     output_path: str | None = None,
     embeddings_cache_table: str | None = None,
+    output_debug: bool = True,
 ) -> MatchingOutput:
     """Generate candidate pairs, score them, and cluster the matches.
 
@@ -196,7 +197,14 @@ def matching(
             are written.
         embeddings_cache_table: Table holding name and taxonomy embeddings.
             Loaded before blocking, and only when the model uses cosine features.
+        output_debug: Whether ``output_path`` also receives the accepted
+            pairs, as ``matches_validated``.
+
+    Raises:
+        ValueError: If ``output_debug`` is true and ``output_path`` is unset.
     """
+    if output_debug and not output_path:
+        raise ValueError("output_debug requires output_path")
     spark = prepared.candidates.sparkSession
     normalized_jar = rewrite_s3_to_s3a(model_jar)
     spark.sparkContext.addFile(normalized_jar)
@@ -238,8 +246,17 @@ def matching(
         "scores",
         FEATURE_TYPE,
     )
-    del scores
-    raise NotImplementedError("matching: clustering is not ported yet")
+    accepted_pairs = select_accepted_pairs(
+        scores, generate_history_pairs(prepared.candidates)
+    )
+    if output_debug:
+        accepted_pairs = io.checkpoint(
+            accepted_pairs, output_path, "matches_validated", FEATURE_TYPE
+        )
+    else:
+        # Clustering and the NO_MATCH rows both read the accepted pairs.
+        accepted_pairs = accepted_pairs.persist(StorageLevel.MEMORY_AND_DISK)
+    return MatchingOutput(build_match_results(accepted_pairs, prepared.candidates))
 
 
 def assign_ids(
@@ -300,8 +317,6 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         raise ValueError(f"input and baseline need a {FEATURE_TYPE!r} entry")
     if config.model_jar is None:
         raise ValueError("places needs the modelJar param")
-    # GraphFrames connected components needs a checkpoint directory.
-    spark.sparkContext.setCheckpointDir(io.run_uri(config.output_path, "checkpoints"))
     # Set once for the whole job, so fresh and resumed runs plan stages alike.
     for key, value in SPATIAL_JOIN_CONF.items():
         spark.conf.set(key, value)
@@ -330,6 +345,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         model_jar=config.model_jar,
         output_path=config.output_path,
         embeddings_cache_table=config.embeddings_cache_table,
+        output_debug=config.output_debug,
     )
     assigned = run_stage(
         spark,
@@ -369,4 +385,4 @@ class PlacesMatchingJob(SparkSedonaJob):
 
 
 if __name__ == "__main__":
-    run_local(run, sys.argv[1], packages=PACKAGES)
+    run_local(run, sys.argv[1])
