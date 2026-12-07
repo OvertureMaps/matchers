@@ -56,7 +56,9 @@ def select_accepted_pairs(scores: DataFrame, history_pairs: DataFrame) -> DataFr
     )
 
 
-def _classify_match_sub_type(record_type: Column, base_record_type: Column) -> Column:
+def _classify_match_sub_type(
+    pair_id: Column, record_type: Column, base_record_type: Column
+) -> Column:
     """Classify the pair's sub-type, raising on an unknown record type."""
     return (
         F.when(
@@ -75,18 +77,22 @@ def _classify_match_sub_type(record_type: Column, base_record_type: Column) -> C
         .otherwise(
             F.raise_error(
                 F.format_string(
-                    "unknown record types: %s, %s", record_type, base_record_type
+                    "unknown record types for id %s: %s, %s",
+                    pair_id,
+                    record_type,
+                    base_record_type,
                 )
             )
         )
     )
 
 
-def _require_non_null_score(composite_score: Column) -> Column:
+def _require_non_null_score(pair_id: Column, composite_score: Column) -> Column:
     """Return ``composite_score`` as non-nullable, raising on a null."""
     # coalesce is non-nullable when its last argument is. raise_error fires first.
     checked = F.when(
-        composite_score.isNull(), F.raise_error(F.lit("null composite_score"))
+        composite_score.isNull(),
+        F.raise_error(F.format_string("null composite_score for id %s", pair_id)),
     )
     return F.coalesce(checked.otherwise(composite_score), F.lit(0.0))
 
@@ -125,11 +131,15 @@ def build_clustered_match_rows(
             should_swap, F.col(f"pairs.{left_column}")
         ).otherwise(F.col(f"pairs.{right_column}"))
     sub_type = _classify_match_sub_type(
-        F.col("pairs.record_type"), F.col("pairs.base_record_type")
+        F.col("pairs.id"),
+        F.col("pairs.record_type"),
+        F.col("pairs.base_record_type"),
     )
     columns = {
         **sides,
-        "composite_score": _require_non_null_score(F.col("pairs.composite_score")),
+        "composite_score": _require_non_null_score(
+            F.col("pairs.id"), F.col("pairs.composite_score")
+        ),
         "cluster_id": F.col("components.component").cast("string"),
         # Always MATCH. Deriving it from the data keeps it nullable in the
         # written schema, where a literal would be folded to non-nullable.

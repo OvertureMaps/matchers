@@ -99,6 +99,12 @@ def test_run_rejects_a_missing_model_jar(spark, params):
         job.run(spark, job.RunConfig.from_params(params))
 
 
+def test_matching_rejects_output_debug_without_output_path(spark):
+    prepared = SetupOutput(spark.range(1), spark.range(1))
+    with pytest.raises(ValueError, match="output_debug requires output_path"):
+        job.matching(prepared, "/tmp/model.jar", output_path=None, output_debug=True)
+
+
 def test_run_chains_stage_outputs_and_skips_on_rerun(
     spark, params, monkeypatch, restore_job_conf
 ):

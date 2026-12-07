@@ -199,7 +199,12 @@ def matching(
             Loaded before blocking, and only when the model uses cosine features.
         output_debug: Whether ``output_path`` also receives the accepted
             pairs, as ``matches_validated``.
+
+    Raises:
+        ValueError: If ``output_debug`` is true and ``output_path`` is unset.
     """
+    if output_debug and not output_path:
+        raise ValueError("output_debug requires output_path")
     spark = prepared.candidates.sparkSession
     normalized_jar = rewrite_s3_to_s3a(model_jar)
     spark.sparkContext.addFile(normalized_jar)
@@ -244,7 +249,7 @@ def matching(
     accepted_pairs = select_accepted_pairs(
         scores, generate_history_pairs(prepared.candidates)
     )
-    if output_debug and output_path:
+    if output_debug:
         accepted_pairs = io.checkpoint(
             accepted_pairs, output_path, "matches_validated", FEATURE_TYPE
         )

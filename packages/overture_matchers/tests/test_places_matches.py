@@ -131,7 +131,9 @@ def test_build_clustered_match_rows_raises_on_an_unknown_record_type(spark):
         build_accepted_pairs(spark, ("x", "other", "y", BASELINE)),
         build_components(spark, "x"),
     )
-    with pytest.raises(Exception, match="unknown record types: other, baseline"):
+    with pytest.raises(
+        Exception, match="unknown record types for id x: other, baseline"
+    ):
         out.collect()
 
 
@@ -140,7 +142,7 @@ def test_build_clustered_match_rows_raises_on_a_null_score(spark):
         spark, ("c1", CANDIDATE, "b1", BASELINE)
     ).withColumn("composite_score", F.lit(None).cast("double"))
     out = build_clustered_match_rows(accepted_pairs, build_components(spark, "c1"))
-    with pytest.raises(Exception, match="null composite_score"):
+    with pytest.raises(Exception, match="null composite_score for id c1"):
         out.collect()
 
 
