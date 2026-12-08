@@ -20,6 +20,8 @@ class. The model jar ships no JVM sketch lookup to call instead.
 
 from __future__ import annotations
 
+import mmap
+import os
 import struct
 
 _MASK = 0xFFFFFFFF
@@ -66,11 +68,11 @@ def murmur3_32(data: bytes, seed: int) -> int:
 class CountMinSketch:
     """Read-only Spark ``CountMinSketch`` in version 1 binary format."""
 
-    def __init__(self, data: bytes):
+    def __init__(self, data: bytes | bytearray | memoryview | mmap.mmap):
         """Parse bytes written by ``CountMinSketch.writeTo``.
 
         Args:
-            data: The serialized sketch.
+            data: The serialized sketch buffer.
 
         Raises:
             ValueError: The version is not 1.
@@ -81,6 +83,29 @@ class CountMinSketch:
         self._data = data
         # The table stays packed. Unpacking it into Python ints costs several times the memory.
         self._table_start = struct.calcsize(">iqii") + 8 * self._depth
+
+    @classmethod
+    def from_file(cls, path: str | os.PathLike[str]) -> CountMinSketch:
+        """Memory-map a serialized version 1 sketch file read-only.
+
+        Args:
+            path: Path to raw bytes written by ``CountMinSketch.writeTo``.
+
+        Raises:
+            ValueError: The file is empty or the version is not 1.
+        """
+        with open(path, "rb") as sketch_file:
+            mapping = mmap.mmap(sketch_file.fileno(), 0, access=mmap.ACCESS_READ)
+        try:
+            return cls(mapping)
+        except Exception:
+            mapping.close()
+            raise
+
+    def close(self) -> None:
+        """Close the underlying memory mapping if this sketch is file-backed."""
+        if isinstance(self._data, mmap.mmap) and not self._data.closed:
+            self._data.close()
 
     def estimate_count(self, value: str) -> int:
         """Return an upper bound on how many times ``value`` was added."""

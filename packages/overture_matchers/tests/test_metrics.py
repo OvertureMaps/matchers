@@ -198,6 +198,15 @@ def test_build_metrics_dataframe_keeps_first_row_per_key(spark):
     assert {row["primary_partition"] for row in rows.values()} == {"acme-places"}
 
 
+def test_build_metrics_dataframe_builds_one_partition_without_coalescing(spark):
+    frame = shared.build_metrics_dataframe(
+        spark, [("M", 1.0, "")], "places", "place", "acme"
+    )
+    # Coalescing many slices into one task made the metrics write take minutes.
+    assert "Coalesce" not in frame._jdf.queryExecution().optimizedPlan().toString()
+    assert frame.rdd.getNumPartitions() == 1
+
+
 def test_summarize_match_clusters_keeps_a_null_candidate_id(spark):
     matches = spark.createDataFrame(
         [

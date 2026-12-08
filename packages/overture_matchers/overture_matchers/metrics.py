@@ -225,4 +225,4 @@ def build_metrics_dataframe(
         )
         for (metric_id, sub_partition), value in unique.items()
     ]
-    return spark.createDataFrame(data, ROW_SCHEMA).coalesce(1)
+    return spark.createDataFrame(spark.sparkContext.parallelize(data, 1), ROW_SCHEMA)

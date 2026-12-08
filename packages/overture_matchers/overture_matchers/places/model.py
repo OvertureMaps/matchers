@@ -9,15 +9,26 @@ sketches once per worker process from the jar shipped via ``sc.addFile``.
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import io
 import json
 import math
+import os
+import stat
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from typing import TYPE_CHECKING
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 from pyspark import SparkFiles
 from pyspark.sql import functions as F
@@ -143,14 +154,105 @@ def check_xgboost_version(model_bytes: bytes, installed_version: str) -> None:
         )
 
 
+def _get_sketch_cache_dir(jar_path: str) -> str:
+    # Keep extracted sketches inside Spark's managed SparkFiles directory so
+    # they are scoped to the run and cleaned up when the executor exits.
+    return os.path.join(
+        os.path.dirname(os.path.abspath(jar_path)), ".overture_matchers_sketches"
+    )
+
+
+def _validate_cache_dir(target_dir: str) -> None:
+    info = os.lstat(target_dir)
+    if not stat.S_ISDIR(info.st_mode):
+        raise PermissionError(f"Sketch cache path is not a directory: {target_dir}")
+    if hasattr(os, "geteuid") and info.st_uid != os.geteuid():
+        raise PermissionError(
+            f"Sketch cache directory is not owned by the current user: {target_dir}"
+        )
+    if stat.S_IMODE(info.st_mode) & 0o022:
+        raise PermissionError(
+            f"Sketch cache directory is group- or world-writable: {target_dir}"
+        )
+
+
+def _compute_sketch_cache_key(jar_path: str, resource_path: str) -> str:
+    jar_size = os.stat(jar_path).st_size
+    with zipfile.ZipFile(jar_path) as jar:
+        info = jar.getinfo(resource_path)
+    identity = f"{resource_path}:{jar_size}:{info.file_size}:{info.compress_size}:{info.CRC:08x}"
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
+
+
+def _write_file_atomically(path: str, data: bytes | pa.Buffer) -> None:
+    directory = os.path.dirname(path)
+    fd, temp_path = tempfile.mkstemp(dir=directory, prefix=".tmp_")
+    try:
+        with os.fdopen(fd, "wb") as temp_file:
+            temp_file.write(data)
+        os.replace(temp_path, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp_path)
+        raise
+
+
+def _extract_sketch_to_cache(
+    jar_path: str, resource_path: str, sketch_path: str, meta_path: str
+) -> None:
+    with zipfile.ZipFile(jar_path) as jar:
+        parquet_bytes = jar.read(resource_path)
+    table = pq.read_table(io.BytesIO(parquet_bytes))
+    num_documents = int(table.column("num_docs")[0].as_py())
+    cms_buffer = table.column("cms_bytes")[0].as_buffer()
+    _write_file_atomically(meta_path, str(num_documents).encode("ascii"))
+    _write_file_atomically(sketch_path, cms_buffer)
+    del cms_buffer, table, parquet_bytes
+    pa.default_memory_pool().release_unused()
+
+
+def _load_count_min_sketch_in_memory(
+    jar_path: str, resource_path: str
+) -> tuple[CountMinSketch, int]:
+    with zipfile.ZipFile(jar_path) as jar:
+        parquet_bytes = jar.read(resource_path)
+    table = pq.read_table(io.BytesIO(parquet_bytes))
+    num_documents = int(table.column("num_docs")[0].as_py())
+    cms_bytes = table.column("cms_bytes")[0].as_py()
+    return CountMinSketch(cms_bytes), num_documents
+
+
+def _ensure_cached_sketch_files(
+    jar_path: str, resource_path: str, cache_dir: str | None = None
+) -> tuple[str, str]:
+    target_dir = cache_dir or _get_sketch_cache_dir(jar_path)
+    os.makedirs(target_dir, mode=0o700, exist_ok=True)
+    _validate_cache_dir(target_dir)
+    cache_key = _compute_sketch_cache_key(jar_path, resource_path)
+    sketch_path = os.path.join(target_dir, f"{cache_key}.cms")
+    meta_path = os.path.join(target_dir, f"{cache_key}.meta")
+    if os.path.exists(sketch_path) and os.path.exists(meta_path):
+        return sketch_path, meta_path
+    lock_path = os.path.join(target_dir, f"{cache_key}.lock")
+    with open(lock_path, "a+b") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        if not (os.path.exists(sketch_path) and os.path.exists(meta_path)):
+            _extract_sketch_to_cache(jar_path, resource_path, sketch_path, meta_path)
+    return sketch_path, meta_path
+
+
 @cache
 def load_count_min_sketch(
     jar_name: str, resource_path: str
 ) -> tuple[CountMinSketch, int]:
-    """Load a Count-Min Sketch and its document count from the shipped jar."""
-    table = pq.read_table(io.BytesIO(_read_jar_resource(resource_path, jar_name)))
-    row = table.to_pylist()[0]
-    return CountMinSketch(row["cms_bytes"]), row["num_docs"]
+    """Load a memory-mapped Count-Min Sketch and its document count from the shipped jar."""
+    jar_path = SparkFiles.get(jar_name)
+    if fcntl is None:
+        return _load_count_min_sketch_in_memory(jar_path, resource_path)
+    sketch_path, meta_path = _ensure_cached_sketch_files(jar_path, resource_path)
+    with open(meta_path, "rb") as meta_file:
+        num_documents = int(meta_file.read().decode("ascii"))
+    return CountMinSketch.from_file(sketch_path), num_documents
 
 
 def load_name_idf_sketch(jar_name: str) -> tuple[CountMinSketch, int]:

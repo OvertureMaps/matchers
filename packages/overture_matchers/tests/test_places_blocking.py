@@ -95,19 +95,152 @@ def build_places_dataframe(spark, rows):
     )
 
 
-def test_count_min_sketch_matches_the_jvm_estimate(jar):
+def test_count_min_sketch_matches_the_jvm_estimate(jar, tmp_path):
     with zipfile.ZipFile(jar) as jar_file:
         table = pq.read_table(
             io.BytesIO(jar_file.read("config/places/cms-names.parquet"))
         )
-    sketch = CountMinSketch(table.to_pylist()[0]["cms_bytes"])
+    cms_bytes = table.to_pylist()[0]["cms_bytes"]
+    sketch = CountMinSketch(cms_bytes)
     assert [sketch.estimate_count(word) for word in ("cafe", "rare", "absent")] == [
         100,
         1,
         0,
     ]
+    sketch.close()
+
+    sketch_file = tmp_path / "names.cms"
+    sketch_file.write_bytes(cms_bytes)
+    mapped = CountMinSketch.from_file(sketch_file)
+    try:
+        assert [mapped.estimate_count(word) for word in ("cafe", "rare", "absent")] == [
+            100,
+            1,
+            0,
+        ]
+    finally:
+        mapped.close()
+
     with pytest.raises(ValueError, match="version 2"):
         CountMinSketch(b"\x00\x00\x00\x02" + bytes(20))
+
+    bad_file = tmp_path / "bad.cms"
+    bad_file.write_bytes(b"\x00\x00\x00\x02" + bytes(20))
+    with pytest.raises(ValueError, match="version 2"):
+        CountMinSketch.from_file(bad_file)
+
+
+def test_ensure_cached_sketch_files_extracts_once_across_concurrent_callers(
+    jar, tmp_path, monkeypatch
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from overture_matchers.places import model
+
+    extract_calls = 0
+    original_extract = model._extract_sketch_to_cache
+
+    def counting_extract(*args, **kwargs):
+        nonlocal extract_calls
+        extract_calls += 1
+        return original_extract(*args, **kwargs)
+
+    monkeypatch.setattr(model, "_extract_sketch_to_cache", counting_extract)
+    cache_dir = str(tmp_path / "sketch-cache")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(
+            pool.map(
+                lambda _: model._ensure_cached_sketch_files(
+                    jar, model.NAME_SKETCH_RESOURCE, cache_dir=cache_dir
+                ),
+                range(8),
+            )
+        )
+
+    assert extract_calls == 1
+    assert len(set(results)) == 1
+    sketch_path, meta_path = results[0]
+    with open(meta_path, encoding="ascii") as meta_file:
+        assert int(meta_file.read()) == NUM_DOCUMENTS
+    mapped = CountMinSketch.from_file(sketch_path)
+    try:
+        assert [mapped.estimate_count(word) for word in ("cafe", "rare", "absent")] == [
+            100,
+            1,
+            0,
+        ]
+    finally:
+        mapped.close()
+
+
+def test_sketch_cache_uses_jar_directory_and_rejects_unsafe_cache_dirs(
+    jar, tmp_path, monkeypatch
+):
+    import stat
+
+    from overture_matchers.places import model
+
+    default_dir = model._get_sketch_cache_dir(jar)
+    assert os.path.dirname(default_dir) == os.path.dirname(os.path.abspath(jar))
+
+    # Symlink cache directory is rejected.
+    real_dir = tmp_path / "real"
+    real_dir.mkdir(mode=0o700)
+    symlink_dir = tmp_path / "link"
+    symlink_dir.symlink_to(real_dir)
+    with pytest.raises(PermissionError, match="not a directory"):
+        model._ensure_cached_sketch_files(
+            jar, model.NAME_SKETCH_RESOURCE, cache_dir=str(symlink_dir)
+        )
+
+    # Group- or world-writable directory is rejected.
+    writable_dir = tmp_path / "writable"
+    writable_dir.mkdir()
+    writable_dir.chmod(0o777)
+    with pytest.raises(PermissionError, match="group- or world-writable"):
+        model._ensure_cached_sketch_files(
+            jar, model.NAME_SKETCH_RESOURCE, cache_dir=str(writable_dir)
+        )
+
+    # Foreign-owned directory is rejected.
+    foreign_dir = tmp_path / "foreign"
+    foreign_dir.mkdir(mode=0o700)
+    monkeypatch.setattr(os, "geteuid", lambda: os.stat(foreign_dir).st_uid + 1)
+    with pytest.raises(PermissionError, match="not owned by the current user"):
+        model._ensure_cached_sketch_files(
+            jar, model.NAME_SKETCH_RESOURCE, cache_dir=str(foreign_dir)
+        )
+    monkeypatch.undo()
+
+    # Newly created directory gets restrictive permissions.
+    fresh_dir = tmp_path / "fresh"
+    model._ensure_cached_sketch_files(
+        jar, model.NAME_SKETCH_RESOURCE, cache_dir=str(fresh_dir)
+    )
+    assert stat.S_IMODE(os.lstat(fresh_dir).st_mode) & 0o077 == 0
+
+
+def test_load_count_min_sketch_falls_back_to_in_memory_without_fcntl(jar, monkeypatch):
+    from pyspark import SparkFiles
+
+    from overture_matchers.places import model
+
+    model.load_count_min_sketch.cache_clear()
+    monkeypatch.setattr(model, "fcntl", None)
+    monkeypatch.setattr(SparkFiles, "get", lambda _: jar)
+    try:
+        sketch, num_documents = model.load_count_min_sketch(
+            "fallback-test.jar", model.NAME_SKETCH_RESOURCE
+        )
+        assert num_documents == NUM_DOCUMENTS
+        assert [sketch.estimate_count(word) for word in ("cafe", "rare", "absent")] == [
+            100,
+            1,
+            0,
+        ]
+    finally:
+        model.load_count_min_sketch.cache_clear()
 
 
 def test_name_tfidf_overlap_weights_shared_tokens_by_the_smaller_map(spark):

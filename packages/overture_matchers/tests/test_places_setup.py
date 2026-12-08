@@ -356,6 +356,24 @@ def test_prepare_sides_add_their_extra_columns(spark, monkeypatch):
     assert prepare_baseline(raw, F.lit("b"), _STAND_INS).first().active == 1
 
 
+def test_prepare_sides_hash_partition_by_id_before_parsing(spark, monkeypatch):
+    components = _components(("road", "franklin ave"))
+    monkeypatch.setattr(prepare, "_parse_first_address", lambda: components)
+    raw = _raw_place(spark)
+    previous = spark.conf.get("spark.sql.shuffle.partitions")
+    spark.conf.set("spark.sql.shuffle.partitions", "3")
+    try:
+        for prepared in (
+            prepare_candidates(raw, "acme", _STAND_INS),
+            prepare_baseline(raw, F.lit("b"), _STAND_INS),
+        ):
+            plan = prepared._jdf.queryExecution().optimizedPlan().toString()
+            assert "RepartitionByExpression [id" in plan
+            assert prepared.rdd.getNumPartitions() == 3
+    finally:
+        spark.conf.set("spark.sql.shuffle.partitions", previous)
+
+
 def test_setup_wires_history_caching_and_resolution_without_private_artifacts(
     spark, monkeypatch
 ):
