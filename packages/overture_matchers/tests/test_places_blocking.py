@@ -174,6 +174,75 @@ def test_ensure_cached_sketch_files_extracts_once_across_concurrent_callers(
         mapped.close()
 
 
+def test_sketch_cache_uses_jar_directory_and_rejects_unsafe_cache_dirs(
+    jar, tmp_path, monkeypatch
+):
+    import stat
+
+    from overture_matchers.places import model
+
+    default_dir = model._get_sketch_cache_dir(jar)
+    assert os.path.dirname(default_dir) == os.path.dirname(os.path.abspath(jar))
+
+    # Symlink cache directory is rejected.
+    real_dir = tmp_path / "real"
+    real_dir.mkdir(mode=0o700)
+    symlink_dir = tmp_path / "link"
+    symlink_dir.symlink_to(real_dir)
+    with pytest.raises(PermissionError, match="not a directory"):
+        model._ensure_cached_sketch_files(
+            jar, model.NAME_SKETCH_RESOURCE, cache_dir=str(symlink_dir)
+        )
+
+    # Group- or world-writable directory is rejected.
+    writable_dir = tmp_path / "writable"
+    writable_dir.mkdir()
+    writable_dir.chmod(0o777)
+    with pytest.raises(PermissionError, match="group- or world-writable"):
+        model._ensure_cached_sketch_files(
+            jar, model.NAME_SKETCH_RESOURCE, cache_dir=str(writable_dir)
+        )
+
+    # Foreign-owned directory is rejected.
+    foreign_dir = tmp_path / "foreign"
+    foreign_dir.mkdir(mode=0o700)
+    monkeypatch.setattr(os, "geteuid", lambda: os.stat(foreign_dir).st_uid + 1)
+    with pytest.raises(PermissionError, match="not owned by the current user"):
+        model._ensure_cached_sketch_files(
+            jar, model.NAME_SKETCH_RESOURCE, cache_dir=str(foreign_dir)
+        )
+    monkeypatch.undo()
+
+    # Newly created directory gets restrictive permissions.
+    fresh_dir = tmp_path / "fresh"
+    model._ensure_cached_sketch_files(
+        jar, model.NAME_SKETCH_RESOURCE, cache_dir=str(fresh_dir)
+    )
+    assert stat.S_IMODE(os.lstat(fresh_dir).st_mode) & 0o077 == 0
+
+
+def test_load_count_min_sketch_falls_back_to_in_memory_without_fcntl(jar, monkeypatch):
+    from pyspark import SparkFiles
+
+    from overture_matchers.places import model
+
+    model.load_count_min_sketch.cache_clear()
+    monkeypatch.setattr(model, "fcntl", None)
+    monkeypatch.setattr(SparkFiles, "get", lambda _: jar)
+    try:
+        sketch, num_documents = model.load_count_min_sketch(
+            "fallback-test.jar", model.NAME_SKETCH_RESOURCE
+        )
+        assert num_documents == NUM_DOCUMENTS
+        assert [sketch.estimate_count(word) for word in ("cafe", "rare", "absent")] == [
+            100,
+            1,
+            0,
+        ]
+    finally:
+        model.load_count_min_sketch.cache_clear()
+
+
 def test_name_tfidf_overlap_weights_shared_tokens_by_the_smaller_map(spark):
     schema = "name_idf map<string,double>, base_name_idf map<string,double>"
     rows = [
