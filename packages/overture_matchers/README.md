@@ -20,7 +20,7 @@ The `places` extra installs NumPy, RapidFuzz and XGBoost for the places job.
 PySpark and Sedona are not runtime dependencies, because Spark platforms provide both. Other environments, such as local runs, need PySpark and Sedona installed alongside the package. The package's tests run against these versions:
 
 ```sh
-uv add 'overture-matchers[places]' 'pyspark[sql]==3.5.4' apache-sedona==1.9.1
+uv add 'overture-matchers[places]' pyspark==3.5.4 apache-sedona==1.9.1
 ```
 
 Local Spark sessions also need Java 17.
