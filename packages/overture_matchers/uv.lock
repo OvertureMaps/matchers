@@ -688,14 +688,14 @@ wheels = [
 
 [[package]]
 name = "overture-spark"
-version = "1.1.2"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "overture-core", extra = ["test-area"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/28/2a/0c6e232011044f00b3c455baf6365d6e9b9049dbb2caa002383a7a81ac14/overture_spark-1.1.2.tar.gz", hash = "sha256:020e416367f7ab493f01b2f98fcc23206f0f85ccbb759a8e985b04a5ec082b0e", size = 202037, upload-time = "2026-11-23T15:04:28.241Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/02/d5/b25f2428b3639a8930ff8e5f52b89dd39035bac9a4b52895937457a86c8a/overture_spark-1.4.0.tar.gz", hash = "sha256:a7707daebf279a26358d0e1b1c00dd1f23eb1613935679c1e33f2e52eef687f7", size = 214766, upload-time = "2026-11-30T19:22:31.983Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c3/fa/1c48cc3214a0f3580c29e70e1da1ec66d73c28db2750f23e3e69e196acaf/overture_spark-1.1.2-py3-none-any.whl", hash = "sha256:9b7486fdc1504eb937f72fd7667e8954146aef47c9e12484683f1eff783156f9", size = 22625, upload-time = "2026-11-23T15:04:26.951Z" },
+    { url = "https://files.pythonhosted.org/packages/31/2e/4866441a22c5e8d64f0a530d6d20236b308f9a87784adc5ef55669118f96/overture_spark-1.4.0-py3-none-any.whl", hash = "sha256:5acb2974b83df504b9e374d23b5821c861043392946a9b3131f7e3e778569a57", size = 26737, upload-time = "2026-11-30T19:22:30.735Z" },
 ]
 
 [[package]]
