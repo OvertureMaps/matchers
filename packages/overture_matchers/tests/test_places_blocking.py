@@ -95,19 +95,83 @@ def build_places_dataframe(spark, rows):
     )
 
 
-def test_count_min_sketch_matches_the_jvm_estimate(jar):
+def test_count_min_sketch_matches_the_jvm_estimate(jar, tmp_path):
     with zipfile.ZipFile(jar) as jar_file:
         table = pq.read_table(
             io.BytesIO(jar_file.read("config/places/cms-names.parquet"))
         )
-    sketch = CountMinSketch(table.to_pylist()[0]["cms_bytes"])
+    cms_bytes = table.to_pylist()[0]["cms_bytes"]
+    sketch = CountMinSketch(cms_bytes)
     assert [sketch.estimate_count(word) for word in ("cafe", "rare", "absent")] == [
         100,
         1,
         0,
     ]
+    sketch.close()
+
+    sketch_file = tmp_path / "names.cms"
+    sketch_file.write_bytes(cms_bytes)
+    mapped = CountMinSketch.from_file(sketch_file)
+    try:
+        assert [mapped.estimate_count(word) for word in ("cafe", "rare", "absent")] == [
+            100,
+            1,
+            0,
+        ]
+    finally:
+        mapped.close()
+
     with pytest.raises(ValueError, match="version 2"):
         CountMinSketch(b"\x00\x00\x00\x02" + bytes(20))
+
+    bad_file = tmp_path / "bad.cms"
+    bad_file.write_bytes(b"\x00\x00\x00\x02" + bytes(20))
+    with pytest.raises(ValueError, match="version 2"):
+        CountMinSketch.from_file(bad_file)
+
+
+def test_ensure_cached_sketch_files_extracts_once_across_concurrent_callers(
+    jar, tmp_path, monkeypatch
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from overture_matchers.places import model
+
+    extract_calls = 0
+    original_extract = model._extract_sketch_to_cache
+
+    def counting_extract(*args, **kwargs):
+        nonlocal extract_calls
+        extract_calls += 1
+        return original_extract(*args, **kwargs)
+
+    monkeypatch.setattr(model, "_extract_sketch_to_cache", counting_extract)
+    cache_dir = str(tmp_path / "sketch-cache")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(
+            pool.map(
+                lambda _: model._ensure_cached_sketch_files(
+                    jar, model.NAME_SKETCH_RESOURCE, cache_dir=cache_dir
+                ),
+                range(8),
+            )
+        )
+
+    assert extract_calls == 1
+    assert len(set(results)) == 1
+    sketch_path, meta_path = results[0]
+    with open(meta_path, encoding="ascii") as meta_file:
+        assert int(meta_file.read()) == NUM_DOCUMENTS
+    mapped = CountMinSketch.from_file(sketch_path)
+    try:
+        assert [mapped.estimate_count(word) for word in ("cafe", "rare", "absent")] == [
+            100,
+            1,
+            0,
+        ]
+    finally:
+        mapped.close()
 
 
 def test_name_tfidf_overlap_weights_shared_tokens_by_the_smaller_map(spark):

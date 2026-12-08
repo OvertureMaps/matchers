@@ -239,8 +239,19 @@ def _select_columns_for_matching(
     extra_columns: dict[str, Column],
     blocking_resolution: int = BLOCKING_RESOLUTION,
 ) -> DataFrame:
-    """Project ``df`` to the columns for matching plus ``extra_columns``."""
-    staged = _stage_reused_columns(df, _parse_first_address(), blocking_resolution)
+    """Project ``df`` to the columns for matching plus ``extra_columns``.
+
+    Rows are hash-partitioned by ``id`` into ``spark.sql.shuffle.partitions``
+    partitions before the address parse, as in the Scala matcher.
+    """
+    # Libpostal parses one address at a time per JVM, so uneven input splits stall
+    # whole executors. The explicit count stops AQE from merging these partitions.
+    shuffle_partitions = int(df.sparkSession.conf.get("spark.sql.shuffle.partitions"))
+    staged = _stage_reused_columns(
+        df.repartition(shuffle_partitions, "id"),
+        _parse_first_address(),
+        blocking_resolution,
+    )
     columns = (
         _prepare_columns_for_matching(staged, provider, text_functions) | extra_columns
     )
