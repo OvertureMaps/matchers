@@ -72,6 +72,7 @@ def _sedona_version(spark: SparkSession) -> str | None:
     """
     # The jar version is only visible from the JVM.
     jvm = spark.sparkContext._jvm  # noqa: SLF001
+    assert jvm is not None
     loader = jvm.java.lang.Thread.currentThread().getContextClassLoader()
     with contextlib.suppress(Py4JJavaError):
         jar = jvm.java.lang.Class.forName(
@@ -101,8 +102,10 @@ def _parse_path_map(param: str, value: Any) -> dict[str, list[str]]:
             raise error from None
     if not isinstance(value, dict):
         raise error
-    path_map = {}
+    path_map: dict[str, list[str]] = {}
     for feature_type, paths in value.items():
+        if not isinstance(feature_type, str):
+            raise error
         paths = [paths] if isinstance(paths, str) else paths
         if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
             raise error

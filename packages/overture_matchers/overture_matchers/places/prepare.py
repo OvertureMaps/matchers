@@ -83,7 +83,7 @@ def _java_trim(col: Column) -> Column:
 def _get_primary_source(sources: Column) -> Column:
     """Lowercased record ID prefix of the first source without a property."""
     primary = F.filter(
-        sources, lambda s: s["property"].isNull() | (s["property"] == "")
+        sources, lambda s: F.isnull(s["property"]) | (s["property"] == "")
     )[0]
     return F.coalesce(
         F.lower(F.split(primary["record_id"], _SIGNATURE_SEPARATOR)[0]), F.lit("")
@@ -154,7 +154,7 @@ def _extract_website_domains_and_urls(df: DataFrame) -> tuple[Column, Column]:
         ),
     )
     website_domains = F.array_distinct(F.filter(hosts, lambda h: h != ""))
-    website_urls = F.array_distinct(F.filter(urls, lambda u: u.contains(".")))
+    website_urls = F.array_distinct(F.filter(urls, lambda u: F.contains(u, F.lit("."))))
     return website_domains, website_urls
 
 
@@ -246,7 +246,9 @@ def _select_columns_for_matching(
     """
     # Libpostal parses one address at a time per JVM, so uneven input splits stall
     # whole executors. The explicit count stops AQE from merging these partitions.
-    shuffle_partitions = int(df.sparkSession.conf.get("spark.sql.shuffle.partitions"))
+    shuffle_partitions_value = df.sparkSession.conf.get("spark.sql.shuffle.partitions")
+    assert shuffle_partitions_value is not None
+    shuffle_partitions = int(shuffle_partitions_value)
     staged = _stage_reused_columns(
         df.repartition(shuffle_partitions, "id"),
         _parse_first_address(),

@@ -125,7 +125,9 @@ def test_setup_columns_and_history(spark):
     assert c1.blocking_keys == [_reference_quadkey(40.7128, -74.006, 16)]
     assert c1.base_ids == ["b1"]
     assert cand["c2"].base_ids is None
-    assert out.baseline.first().active == 0
+    baseline_row = out.baseline.first()
+    assert baseline_row is not None
+    assert baseline_row.active == 0
     no_history = setup(RawInputs(df, baseline), "acme", match_history=False)
     assert no_history.candidates.where("base_ids is not null").count() == 0
 
@@ -292,7 +294,7 @@ _STAND_INS = TextFunctions(
     normalize_text=F.lower,
     tokenize_text=lambda c: F.split(c, " "),
     strip_background_tokens=lambda tokens, lat, lng: F.when(
-        lat.isNotNull() & lng.isNotNull(), tokens
+        F.isnotnull(lat) & F.isnotnull(lng), tokens
     ).otherwise(tokens),
 )
 
@@ -330,6 +332,7 @@ def test_prepare_columns_for_matching_without_the_model_jar(spark):
     plan = projected._jdf.queryExecution().optimizedPlan().toString().lower()
     assert plan.count("st_geomfromwkb") == 1
     row = projected.first()
+    assert row is not None
     quadkey = _reference_quadkey(40.7128, -74.006, 16)
     assert row.address == "franklin ave"
     assert row.house_number == "781"
@@ -349,11 +352,16 @@ def test_prepare_sides_add_their_extra_columns(spark, monkeypatch):
     raw = _raw_place(spark)
     candidates = prepare_candidates(raw, "acme", _STAND_INS, blocking_resolution=12)
     cand_row = candidates.first()
+    assert cand_row is not None
     assert cand_row.provider == "acme"
     assert cand_row.blocking_keys == [_reference_quadkey(40.7128, -74.006, 12)]
     retired = raw.withColumn("corpus_state", F.lit("retired"))
-    assert prepare_baseline(retired, F.lit("b"), _STAND_INS).first().active == 0
-    assert prepare_baseline(raw, F.lit("b"), _STAND_INS).first().active == 1
+    retired_row = prepare_baseline(retired, F.lit("b"), _STAND_INS).first()
+    active_row = prepare_baseline(raw, F.lit("b"), _STAND_INS).first()
+    assert retired_row is not None
+    assert active_row is not None
+    assert retired_row.active == 0
+    assert active_row.active == 1
 
 
 def test_prepare_sides_hash_partition_by_id_before_parsing(spark, monkeypatch):
@@ -401,6 +409,8 @@ def test_setup_wires_history_caching_and_resolution_without_private_artifacts(
         assert with_history.baseline.storageLevel == StorageLevel.MEMORY_AND_DISK
         cand_row = with_history.candidates.first()
         base_row = with_history.baseline.first()
+        assert cand_row is not None
+        assert base_row is not None
         assert (cand_row.provider, base_row.provider) == ("acme", "acme")
         assert (cand_row.blocking_keys, base_row.blocking_keys) == (
             expected_keys,
@@ -419,4 +429,6 @@ def test_setup_wires_history_caching_and_resolution_without_private_artifacts(
         blocking_resolution=12,
     )
     assert not without_history.baseline.is_cached
-    assert without_history.candidates.first().base_ids is None
+    without_history_row = without_history.candidates.first()
+    assert without_history_row is not None
+    assert without_history_row.base_ids is None

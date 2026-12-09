@@ -91,7 +91,7 @@ def _require_non_null_score(pair_id: Column, composite_score: Column) -> Column:
     """Return ``composite_score`` as non-nullable, raising on a null."""
     # coalesce is non-nullable when its last argument is. raise_error fires first.
     checked = F.when(
-        composite_score.isNull(),
+        F.isnull(composite_score),
         F.raise_error(F.format_string("null composite_score for id %s", pair_id)),
     )
     return F.coalesce(checked.otherwise(composite_score), F.lit(0.0))
@@ -143,7 +143,7 @@ def build_clustered_match_rows(
         "cluster_id": F.col("components.component").cast("string"),
         # Always MATCH. Deriving it from the data keeps it nullable in the
         # written schema, where a literal would be folded to non-nullable.
-        "match_type": F.when(sub_type.isNotNull(), F.lit(MATCH)),
+        "match_type": F.when(F.isnotnull(sub_type), F.lit(MATCH)),
         "match_sub_type": sub_type,
         "base_active": F.lit(1),
     }

@@ -23,7 +23,7 @@ The first test run downloads the Sedona and hadoop-aws jars from Maven into `~/.
 ## Tests and lint
 
 ```bash
-(cd packages/overture_matchers && uv run pytest)
+(cd packages/overture_matchers && uv run ty check && uv run pytest)
 uv run ruff check . && uv run ruff format --check .
 ```
 

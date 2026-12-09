@@ -28,7 +28,7 @@ def generate_history_pairs(candidates: DataFrame) -> DataFrame:
         Scored-pair columns with ``composite_score`` 1.0 and ``prediction`` 1.
         The baseline side uses the candidate's provider.
     """
-    return candidates.filter(F.col("base_ids").isNotNull()).select(
+    return candidates.filter(F.isnotnull(F.col("base_ids"))).select(
         "id",
         F.lit(CANDIDATE).alias("record_type"),
         F.explode("base_ids").alias("base_id"),

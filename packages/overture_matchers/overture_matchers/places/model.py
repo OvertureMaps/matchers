@@ -20,7 +20,7 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from functools import cache, lru_cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 try:
     import fcntl
@@ -86,7 +86,7 @@ class PlacesModel:
         return cls.from_config(json.loads(jar.read(BLOCKING_CONFIG_RESOURCE)))
 
     @classmethod
-    def from_config(cls, config: dict) -> PlacesModel:
+    def from_config(cls, config: dict[str, Any]) -> PlacesModel:
         """Build ``PlacesModel`` from the jar's parsed blocking config.
 
         Raises:
@@ -234,6 +234,7 @@ def _ensure_cached_sketch_files(
     if os.path.exists(sketch_path) and os.path.exists(meta_path):
         return sketch_path, meta_path
     lock_path = os.path.join(target_dir, f"{cache_key}.lock")
+    assert fcntl is not None
     with open(lock_path, "a+b") as lock_file:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
         if not (os.path.exists(sketch_path) and os.path.exists(meta_path)):
@@ -266,7 +267,7 @@ def compute_token_idf(sketch: CountMinSketch, num_documents: int, token: str) ->
 
 
 def compute_name_idf(
-    sketch: CountMinSketch, num_documents: int, tokens: list[str] | None
+    sketch: CountMinSketch, num_documents: int, tokens: Sequence[str | None] | None
 ) -> dict[str, float]:
     """Compute inverse document frequency for each distinct token, or an empty map for null."""
     return {
@@ -340,7 +341,9 @@ def bind_match_probability_udf(
             load_xgboost_booster(jar_name, resource_path), feature_columns
         )
 
-    udf = F.pandas_udf(score_batch, DoubleType())
+    udf: Callable[..., Column] = F.pandas_udf(  # ty: ignore[no-matching-overload]  # PySpark stubs lack a varargs pandas_udf overload
+        score_batch, DoubleType()
+    )
     return lambda feature_inputs: udf(*feature_inputs)
 
 

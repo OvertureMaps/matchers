@@ -47,6 +47,7 @@ dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "rapidfuzz>=3.14.6",
+    "ty==1.1.0",
     "xgboost-cpu>=3.2,<4; sys_platform != 'darwin'",
     "xgboost>=3.2,<4; sys_platform == 'darwin'",
 ]
@@ -85,6 +86,22 @@ show_missing = true
 
 [tool.ruff]
 extend = "../../pyproject.toml"
+
+[tool.ty.src]
+include = ["overture_matchers", "tests"]
+
+[tool.ty.rules]
+blanket-ignore-comment = "error"
+disjoint-cast = "error"
+missing-direct-dependency = "error"
+missing-type-argument = "error"
+possibly-missing-attribute = "error"
+possibly-missing-import = "error"
+possibly-unresolved-reference = "error"
+redundant-condition-strict = "error"
+unsound-assignment = "error"
+unsound-return = "error"
+unsound-yield = "error"
 
 [tool.semantic_release]
 commit_parser = "conventional-monorepo"

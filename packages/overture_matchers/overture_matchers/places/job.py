@@ -11,7 +11,7 @@ import json
 import os
 import sys
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlparse
 
 from overture_spark.job import SparkSedonaJob
@@ -147,7 +147,7 @@ def get_jar_file_name(jar: str) -> str:
     return os.path.basename(path)
 
 
-def build_places_pair_scorer(config: dict, jar_name: str) -> PlacesPairScorer:
+def build_places_pair_scorer(config: dict[str, Any], jar_name: str) -> PlacesPairScorer:
     """Build a ``PlacesPairScorer`` from the scoring config and shipped model jar."""
     return PlacesPairScorer.from_config(
         config,
@@ -222,7 +222,7 @@ def matching(
                 jar.read(UNIQUE_NAME_H3_BIN_GE10_RESOURCE),
             )
     embeddings_cache = load_embeddings_cache(spark, scorer, embeddings_cache_table)
-    candidates_to_block = prepared.candidates.filter(F.col("base_ids").isNull()).drop(
+    candidates_to_block = prepared.candidates.filter(F.isnull(F.col("base_ids"))).drop(
         "base_ids"
     )
     blocked_pairs = io.checkpoint(
@@ -237,10 +237,12 @@ def matching(
         "blocking",
         FEATURE_TYPE,
     )
+    shuffle_partitions_value = spark.conf.get(SHUFFLE_PARTITIONS_CONF)
+    assert shuffle_partitions_value is not None
     scores = io.checkpoint(
         repartition_by_pair_key(
             score_pairs(blocked_pairs, scorer, embeddings_cache),
-            int(spark.conf.get(SHUFFLE_PARTITIONS_CONF)),
+            int(shuffle_partitions_value),
         ),
         output_path,
         "scores",

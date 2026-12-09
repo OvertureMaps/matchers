@@ -1,10 +1,10 @@
 # Test Python Packages
 #
 # Tests each package under packages/ that the change touches (see
-# discover-packages.yml). Each run syncs the locked environment, runs pytest,
-# then builds the package and runs `twine check` in strict mode, so bad PyPI
-# metadata fails the PR before it reaches a release. Java 17 is installed
-# because the tests start a local SparkSession.
+# discover-packages.yml). Each run syncs the locked environment, runs ty check
+# (when configured), runs pytest, then builds the package and runs `twine check`
+# in strict mode, so bad PyPI metadata fails the PR before it reaches a release.
+# Java 17 is installed because the tests start a local SparkSession.
 
 name: Test Python
 
@@ -68,6 +68,12 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --locked
+
+      - name: Type check
+        run: |
+          if grep -q '^\[tool\.ty' pyproject.toml; then
+            uv run ty check
+          fi
 
       # The local Spark session downloads the Sedona and hadoop-aws jars from
       # Maven into ~/.ivy2 on first use.

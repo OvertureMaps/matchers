@@ -40,12 +40,11 @@ def get_focal_quadkey(latitude: Column, longitude: Column, resolution: int) -> C
 
     x_cell, y_cell = grid_to_cell(x_grid), grid_to_cell(y_grid)
     return F.when(
-        latitude.isNotNull() & longitude.isNotNull(),
+        F.isnotnull(latitude) & F.isnotnull(longitude),
         F.concat(
             *[
                 (
-                    F.shiftright(x_cell, bit).bitwiseAND(1)
-                    + 2 * F.shiftright(y_cell, bit).bitwiseAND(1)
+                    F.bit_get(x_cell, F.lit(bit)) + 2 * F.bit_get(y_cell, F.lit(bit))
                 ).cast("string")
                 for bit in range(resolution - 1, -1, -1)
             ]

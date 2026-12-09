@@ -25,14 +25,21 @@ def _to_utf16_code_units(text: str) -> str | list[int]:
     return memoryview(text.encode("utf-16-le")).cast("H").tolist()
 
 
-def _to_comparable_utf16_sequences(left: str, right: str) -> tuple[Sequence, Sequence]:
+def _to_comparable_utf16_sequences(
+    left: str, right: str
+) -> tuple[str, str] | tuple[list[int], list[int]]:
     """Convert both strings to UTF-16 sequences with matching element types."""
     left_units, right_units = _to_utf16_code_units(left), _to_utf16_code_units(right)
     if isinstance(left_units, str) and isinstance(right_units, str):
         return left_units, right_units
-    as_unit_list = lambda units: (
-        units if isinstance(units, list) else [ord(character) for character in units]
-    )
+
+    def as_unit_list(units: str | list[int]) -> list[int]:
+        return (
+            units
+            if isinstance(units, list)
+            else [ord(character) for character in units]
+        )
+
     return as_unit_list(left_units), as_unit_list(right_units)
 
 
@@ -48,7 +55,9 @@ def compute_normalized_similarity(left: str | None, right: str | None) -> float:
     return 1.0 - Levenshtein.distance(left_units, right_units) / longest
 
 
-def _compute_shared_prefix_ratio(left_units: Sequence, right_units: Sequence) -> float:
+def _compute_shared_prefix_ratio(
+    left_units: Sequence[object], right_units: Sequence[object]
+) -> float:
     shortest = min(len(left_units), len(right_units))
     shared = 0
     while shared < shortest and left_units[shared] == right_units[shared]:
@@ -81,7 +90,7 @@ def _are_tokens_similar(left_token: str | None, right_token: str | None) -> bool
 
 
 def compute_fuzzy_jaccard_similarity(
-    left_tokens: list | None, right_tokens: list | None
+    left_tokens: list[str | None] | None, right_tokens: list[str | None] | None
 ) -> float:
     """Compute fuzzy Jaccard similarity between two token lists.
 
@@ -107,7 +116,7 @@ def compute_fuzzy_jaccard_similarity(
 
 
 def compute_shared_token_ratio(
-    left_tokens: list | None, right_tokens: list | None
+    left_tokens: list[str | None] | None, right_tokens: list[str | None] | None
 ) -> float:
     """Return the fraction of matched tokens relative to the shorter token list.
 
@@ -128,12 +137,16 @@ def compute_shared_token_ratio(
     return len(claimed_tokens) / min(len(left_tokens), len(right_tokens))
 
 
-def is_token_subset(left_tokens: list | None, right_tokens: list | None) -> bool:
+def is_token_subset(
+    left_tokens: list[str | None] | None, right_tokens: list[str | None] | None
+) -> bool:
     """Return True if every token on either side has a similar token on the other, or False if either is empty."""
     if not left_tokens or not right_tokens:
         return False
 
-    def are_all_tokens_matched(source_tokens: list, target_tokens: list) -> bool:
+    def are_all_tokens_matched(
+        source_tokens: list[str | None], target_tokens: list[str | None]
+    ) -> bool:
         return all(
             any(
                 _are_tokens_similar(source_token, target_token)
@@ -179,8 +192,8 @@ def _order_distinct_tokens_by_hash_trie(tokens: Iterable[str]) -> list[str]:
 
 
 def get_tfidf_overlap(
-    left_tokens: list | None,
-    right_tokens: list | None,
+    left_tokens: list[str | None] | None,
+    right_tokens: list[str | None] | None,
     compute_idf: Callable[[str], float],
 ) -> float:
     """Sum the IDF weights of shared distinct tokens, divided by the smaller set size.
@@ -204,8 +217,8 @@ def get_tfidf_overlap(
 
 
 def compute_residual_idf_max(
-    left_tokens: list | None,
-    right_tokens: list | None,
+    left_tokens: list[str | None] | None,
+    right_tokens: list[str | None] | None,
     compute_idf: Callable[[str], float],
 ) -> float:
     """Return the highest IDF among unmatched tokens on either side, or -1.0 if all tokens match."""
@@ -213,18 +226,19 @@ def compute_residual_idf_max(
     residual = {
         token
         for token in left
-        if not any(_are_tokens_similar(token, other) for other in right)
+        if token is not None
+        and not any(_are_tokens_similar(token, other) for other in right)
     } | {
         token
         for token in right
-        if not any(_are_tokens_similar(token, other) for other in left)
+        if token is not None
+        and not any(_are_tokens_similar(token, other) for other in left)
     }
-    residual.discard(None)
     return max(map(compute_idf, residual), default=-1.0)
 
 
 def compute_website_path_similarity(
-    left_urls: list | None, right_urls: list | None
+    left_urls: list[str | None] | None, right_urls: list[str | None] | None
 ) -> float:
     """Return the highest path-segment Jaccard similarity across URL pairs with the same host.
 
@@ -235,11 +249,14 @@ def compute_website_path_similarity(
     if not left_urls or not right_urls:
         return -1.0
 
-    def parse_website_urls(urls: list) -> list[tuple[str, set[str]]]:
-        parsed = []
-        for url in (entry for entry in urls if entry is not None):
-            host, _, path = url.partition("/")
-            parsed.append((host, {segment for segment in path.split("/") if segment}))
+    def parse_website_urls(urls: list[str | None]) -> list[tuple[str, set[str]]]:
+        parsed: list[tuple[str, set[str]]] = []
+        for url in urls:
+            if url is not None:
+                host, _, path = url.partition("/")
+                parsed.append(
+                    (host, {segment for segment in path.split("/") if segment})
+                )
         return parsed
 
     best = -1.0

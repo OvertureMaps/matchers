@@ -56,11 +56,16 @@ def _output_type(stage_fn: Callable[..., T]) -> type[T]:
     try:
         hint = stage_fn.__annotations__["return"]
     except KeyError:
+        stage_name = getattr(stage_fn, "__name__", repr(stage_fn))
         raise TypeError(
-            f"stage {stage_fn.__name__} needs a NamedTuple return annotation"
+            f"stage {stage_name} needs a NamedTuple return annotation"
         ) from None
     # The hint is the stage's own annotation, never job input.
-    return eval(hint, stage_fn.__globals__) if isinstance(hint, str) else hint
+    return (
+        eval(hint, getattr(stage_fn, "__globals__", {}))
+        if isinstance(hint, str)
+        else hint
+    )
 
 
 def run_stage(
@@ -78,7 +83,8 @@ def run_stage(
     get their names from the fields of ``stage_fn``'s return type. The marker is
     written only after every output.
     """
-    stage = stage_fn.__name__
+    stage = getattr(stage_fn, "__name__", type(stage_fn).__name__)
+    assert isinstance(stage, str)
     output_type = _output_type(stage_fn)
     if not io.stage_is_done(spark, config.output_path, stage, feature_type):
         outputs = stage_fn(*args, **kwargs)
