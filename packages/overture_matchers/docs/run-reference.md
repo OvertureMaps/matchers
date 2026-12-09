@@ -25,7 +25,15 @@ Params keep the Scala matchers' argument names, so Scala argument sets work unch
 
 ## Spark conf
 
-Places jobs also need `spark.sedona.libpostal.dataDir` set to the unpacked libpostal v1.0.0 data. It is Spark conf, not a job param, and it must be set when the job launches. Sedona reads it on the workers, which never see a `spark.conf.set` made at runtime. A remote data dir needs Sedona 1.9.0 or later.
+Places jobs also need `spark.sedona.libpostal.dataDir` set to the libpostal v1.0.0 data. It is Spark conf, not a job param, and it must be set when the job launches. Sedona reads it on the workers, which never see a `spark.conf.set` made at runtime. Remote paths need Sedona 1.9.0 or later, and `s3://` URIs are rewritten to `s3a://` before shipping.
+
+`spark.sedona.libpostal.dataDir` accepts three forms:
+
+- A local path or `file://` URI to an unpacked data directory, read directly from disk. Archives only work as remote URIs because Sedona reads local paths directly instead of looking them up in `SparkFiles`.
+- A remote archive URI ending in `.tar.gz`, `.tgz`, `.tar`, `.zip`, or `.jar`, shipped and unpacked on every node with `sc.addArchive`. Pack the archive flat so `address_expansions/`, `address_parser/`, and `language_classifier/` sit at the archive root without a top-level wrapper folder. Omit `#alias` fragments from `spark.sedona.libpostal.dataDir`, because Sedona looks up the URI path basename via `SparkFiles.get`.
+- A remote directory URI, shipped with `sc.addFile(..., recursive=True)`.
+
+If `spark.archives` already supplies an archive whose `#alias` (or filename, when `#alias` is omitted) matches the basename of `spark.sedona.libpostal.dataDir`, the job skips shipping it again.
 
 ## Run folder
 
