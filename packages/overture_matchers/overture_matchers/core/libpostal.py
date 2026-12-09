@@ -65,6 +65,11 @@ def ship_libpostal_data_to_workers(spark: SparkSession) -> None:
                 f"{LIBPOSTAL_DATA_DIR_CONF} cannot be a local archive ({data_dir!r}); "
                 "unpack it locally or use a remote archive URI"
             )
+        if parsed.scheme == "file" and parsed.fragment:
+            raise ValueError(
+                f"{LIBPOSTAL_DATA_DIR_CONF} cannot use #{parsed.fragment} on a "
+                "file:// URI"
+            )
         return
     # Sedona resolves SparkFiles by the URI path basename and ignores #fragments.
     if parsed.fragment and parsed.fragment != target_name:

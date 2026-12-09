@@ -90,9 +90,17 @@ def test_remote_archive_is_shipped_with_add_archive(data_dir, expected_uri):
     spark.sparkContext.addFile.assert_not_called()
 
 
-def test_mismatched_fragment_on_data_dir_raises():
-    spark = _session("s3://b/libpostal-v1.0.0.tar.gz#libpostal")
-    with pytest.raises(ValueError, match="#libpostal"):
+@pytest.mark.parametrize(
+    "data_dir",
+    [
+        "s3://b/libpostal-v1.0.0.tar.gz#libpostal",
+        "file:///local/libpostal#other",
+        "file:///local/libpostal#libpostal",
+    ],
+)
+def test_disallowed_fragment_on_data_dir_raises(data_dir):
+    spark = _session(data_dir)
+    with pytest.raises(ValueError, match="#"):
         ship_libpostal_data_to_workers(spark)
     spark.sparkContext.addArchive.assert_not_called()
     spark.sparkContext.addFile.assert_not_called()
