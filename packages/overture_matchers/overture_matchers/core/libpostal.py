@@ -50,13 +50,18 @@ def ship_libpostal_data_to_workers(spark: SparkSession) -> None:
 
     Raises:
         ValueError: ``spark.sedona.libpostal.dataDir`` is unset, points to a
-            local archive, or carries a ``#alias`` fragment that differs from
-            its path basename.
+            local archive, or carries a ``#alias`` fragment.
     """
     data_dir = spark.conf.get(LIBPOSTAL_DATA_DIR_CONF, None)
     if not data_dir:
         raise ValueError(f"set {LIBPOSTAL_DATA_DIR_CONF} to the libpostal v1.0.0 data")
     parsed = urlparse(data_dir)
+    # Sedona resolves SparkFiles by the URI path basename and ignores #fragments.
+    if parsed.fragment:
+        raise ValueError(
+            f"{LIBPOSTAL_DATA_DIR_CONF} cannot use #{parsed.fragment}; "
+            f"omit the fragment or ship the archive via {SPARK_ARCHIVES_CONF}"
+        )
     target_name = _extract_uri_basename(data_dir)
     is_archive = target_name.lower().endswith(_ARCHIVE_SUFFIXES)
     if parsed.scheme in ("", "file"):
@@ -65,19 +70,7 @@ def ship_libpostal_data_to_workers(spark: SparkSession) -> None:
                 f"{LIBPOSTAL_DATA_DIR_CONF} cannot be a local archive ({data_dir!r}); "
                 "unpack it locally or use a remote archive URI"
             )
-        if parsed.scheme == "file" and parsed.fragment:
-            raise ValueError(
-                f"{LIBPOSTAL_DATA_DIR_CONF} cannot use #{parsed.fragment} on a "
-                "file:// URI"
-            )
         return
-    # Sedona resolves SparkFiles by the URI path basename and ignores #fragments.
-    if parsed.fragment and parsed.fragment != target_name:
-        raise ValueError(
-            f"{LIBPOSTAL_DATA_DIR_CONF} cannot use #{parsed.fragment} because "
-            f"Sedona looks up {target_name!r}; omit the fragment or ship the "
-            f"archive via {SPARK_ARCHIVES_CONF}"
-        )
     if target_name in _get_configured_archive_names(spark):
         return
     uri = rewrite_s3_to_s3a(data_dir)

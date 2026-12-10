@@ -96,6 +96,8 @@ def test_remote_archive_is_shipped_with_add_archive(data_dir, expected_uri):
         "s3://b/libpostal-v1.0.0.tar.gz#libpostal",
         "file:///local/libpostal#other",
         "file:///local/libpostal#libpostal",
+        "/local/libpostal#other",
+        "/local/libpostal#libpostal",
     ],
 )
 def test_disallowed_fragment_on_data_dir_raises(data_dir):
