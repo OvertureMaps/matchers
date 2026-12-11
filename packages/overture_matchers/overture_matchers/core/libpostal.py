@@ -27,7 +27,7 @@ def _extract_uri_basename(uri: str) -> str:
 
 def _get_configured_archive_names(spark: SparkSession) -> set[str]:
     raw = spark.conf.get(SPARK_ARCHIVES_CONF, None)
-    if not raw:
+    if raw is None or not raw:
         return set()
     names = set()
     for entry in raw.split(","):
@@ -53,7 +53,7 @@ def ship_libpostal_data_to_workers(spark: SparkSession) -> None:
             local archive, or carries a ``#alias`` fragment.
     """
     data_dir = spark.conf.get(LIBPOSTAL_DATA_DIR_CONF, None)
-    if not data_dir:
+    if data_dir is None or not data_dir:
         raise ValueError(f"set {LIBPOSTAL_DATA_DIR_CONF} to the libpostal v1.0.0 data")
     parsed = urlparse(data_dir)
     # Sedona resolves SparkFiles by the URI path basename and ignores #fragments.

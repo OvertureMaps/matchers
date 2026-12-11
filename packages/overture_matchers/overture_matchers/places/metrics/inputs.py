@@ -144,8 +144,11 @@ def _read_model_jar_inputs(
     reference_dataset = None
     model_tests_jar = config.model_tests_jar
     with jar:
-        feature_order = _try_load_optional_input(
-            "feature stats", lambda: model_jar.read_feature_order(jar)
+        feature_order = (
+            _try_load_optional_input(
+                "feature stats", lambda: model_jar.read_feature_order(jar)
+            )
+            or ()
         )
         if feature_order and model_tests_jar is None:
             reference_dataset = _read_reference_dataset(spark, jar, config.output_path)
@@ -161,7 +164,7 @@ def _read_model_jar_inputs(
                 )
     if feature_order and reference_dataset is None:
         logger.warning("Found no reference dataset; skipping reference z-scores")
-    return feature_order or (), reference_dataset
+    return feature_order, reference_dataset
 
 
 def load_places_metric_inputs(
@@ -201,6 +204,6 @@ def load_places_metric_inputs(
             "previous release z-scores",
             lambda: spark.read.parquet(previous_metrics_path),
         )
-        if previous_metrics_path
+        if previous_metrics_path is not None
         else None,
     )

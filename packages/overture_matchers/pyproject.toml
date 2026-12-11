@@ -22,6 +22,7 @@ dependencies = [
     "overture-core>=1.15.0",
     "overture-spark>=1.1.0",
     "phonenumbers>=9.0.43",
+    "typing-extensions>=4.12",
 ]
 
 [project.urls]
@@ -91,6 +92,7 @@ extend = "../../pyproject.toml"
 include = ["overture_matchers", "tests"]
 
 [tool.ty.rules]
+all = "error"
 blanket-ignore-comment = "error"
 disjoint-cast = "error"
 missing-direct-dependency = "error"

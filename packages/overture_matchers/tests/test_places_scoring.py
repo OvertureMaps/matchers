@@ -106,7 +106,7 @@ def scoring_jar(spark, jar, tmp_path_factory):
             serialize_name_h3_bloom_filter(spark, NAME_H3_GE10),
         )
     spark.sparkContext.addFile(str(path))
-    if MODEL_JAR:
+    if bool(MODEL_JAR):
         yield str(path)
         return
     patcher = pytest.MonkeyPatch()

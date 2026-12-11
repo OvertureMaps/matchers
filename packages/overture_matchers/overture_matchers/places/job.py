@@ -17,6 +17,7 @@ from urllib.parse import unquote, urlparse
 from overture_spark.job import SparkSedonaJob
 from pyspark import StorageLevel
 from pyspark.sql import functions as F
+from typing_extensions import override
 
 from overture_matchers import ids
 from overture_matchers.core import io
@@ -203,7 +204,7 @@ def matching(
     Raises:
         ValueError: If ``output_debug`` is true and ``output_path`` is unset.
     """
-    if output_debug and not output_path:
+    if output_debug and not bool(output_path):
         raise ValueError("output_debug requires output_path")
     spark = prepared.candidates.sparkSession
     normalized_jar = rewrite_s3_to_s3a(model_jar)
@@ -381,6 +382,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
 class PlacesMatchingJob(SparkSedonaJob):
     """The four-stage place matching job."""
 
+    @override
     def execute_job(self) -> None:
         """Run with the job params."""
         run(self.spark, RunConfig.for_run(self.spark, self.result.params))

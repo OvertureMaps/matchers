@@ -629,6 +629,7 @@ dependencies = [
     { name = "overture-core" },
     { name = "overture-spark" },
     { name = "phonenumbers" },
+    { name = "typing-extensions" },
 ]
 
 [package.optional-dependencies]
@@ -662,6 +663,7 @@ requires-dist = [
     { name = "overture-spark", specifier = ">=1.1.0" },
     { name = "phonenumbers", specifier = ">=9.0.43" },
     { name = "rapidfuzz", marker = "extra == 'places'", specifier = ">=3.14.6" },
+    { name = "typing-extensions", specifier = ">=4.12" },
     { name = "xgboost", marker = "sys_platform == 'darwin' and extra == 'places'", specifier = ">=3.2,<4" },
     { name = "xgboost-cpu", marker = "sys_platform != 'darwin' and extra == 'places'", specifier = ">=3.2,<4" },
 ]

@@ -232,7 +232,12 @@ def _compute_cosine_similarity(
 
     Returns None if either vector is missing or their lengths differ.
     """
-    if not left_vector or not right_vector or len(left_vector) != len(right_vector):
+    if (
+        left_vector is None
+        or right_vector is None
+        or not left_vector
+        or len(left_vector) != len(right_vector)
+    ):
         return None
     dot = int(
         np.dot(

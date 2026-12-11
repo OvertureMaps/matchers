@@ -9,5 +9,5 @@ import overture_matchers
 
 
 def test_local_spark_session_runs_a_query(spark):
-    assert overture_matchers.__doc__
+    assert bool(overture_matchers.__doc__)
     assert spark.range(3).count() == 3

@@ -67,14 +67,14 @@ def _compute_shared_prefix_ratio(
 
 def get_string_prefix_score(left: str | None, right: str | None) -> float:
     """Return the shared prefix length divided by the shorter string's length, or 0.0 if either is empty."""
-    if not left or not right:
+    if left is None or right is None or not left or not right:
         return 0.0
     return _compute_shared_prefix_ratio(*_to_comparable_utf16_sequences(left, right))
 
 
 def get_string_suffix_score(left: str | None, right: str | None) -> float:
     """Return the shared suffix length divided by the shorter string's length, matching UTF-16 units in reverse."""
-    if not left or not right:
+    if left is None or right is None or not left or not right:
         return 0.0
     left_units, right_units = _to_comparable_utf16_sequences(left, right)
     return _compute_shared_prefix_ratio(left_units[::-1], right_units[::-1])
@@ -124,7 +124,12 @@ def compute_shared_token_ratio(
     right token value can only be matched once. Returns 0.0 if either list is
     null or empty.
     """
-    if not left_tokens or not right_tokens:
+    if (
+        left_tokens is None
+        or right_tokens is None
+        or not left_tokens
+        or not right_tokens
+    ):
         return 0.0
     claimed_tokens: set[str | None] = set()
     for token in left_tokens:
@@ -141,7 +146,12 @@ def is_token_subset(
     left_tokens: list[str | None] | None, right_tokens: list[str | None] | None
 ) -> bool:
     """Return True if every token on either side has a similar token on the other, or False if either is empty."""
-    if not left_tokens or not right_tokens:
+    if (
+        left_tokens is None
+        or right_tokens is None
+        or not left_tokens
+        or not right_tokens
+    ):
         return False
 
     def are_all_tokens_matched(
@@ -246,7 +256,7 @@ def compute_website_path_similarity(
     segments. Returns 1.0 when both paths are empty, 0.0 when only one is empty,
     and -1.0 when the two sides share no host.
     """
-    if not left_urls or not right_urls:
+    if left_urls is None or right_urls is None or not left_urls or not right_urls:
         return -1.0
 
     def parse_website_urls(urls: list[str | None]) -> list[tuple[str, set[str]]]:
