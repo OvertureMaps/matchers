@@ -145,6 +145,7 @@ def test_run_chains_stage_outputs_and_skips_on_rerun(
     def metrics(
         raw, prepared, matched, assigned, provider, add_places_inputs=None
     ) -> MetricsOutput:
+        assert add_places_inputs is not None
         calls["metrics"] = (
             assigned.final.count(),
             assigned.fallout.count(),

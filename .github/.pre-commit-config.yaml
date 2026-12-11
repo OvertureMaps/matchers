@@ -11,3 +11,9 @@ repos:
         entry: uv run ruff check --fix
         language: system
         types_or: [python, pyi]
+      - id: ty-overture-matchers
+        name: ty (overture_matchers)
+        entry: uv run --directory packages/overture_matchers --frozen ty check
+        language: system
+        files: ^packages/overture_matchers/.*\.py$
+        pass_filenames: false

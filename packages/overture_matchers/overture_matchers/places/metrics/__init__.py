@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pyspark.sql import functions as F
 
@@ -41,7 +41,7 @@ SCORE_BUCKETS = (
 )
 
 
-def _coerce_to_float(value: object) -> float:
+def _coerce_to_float(value: Any) -> float:
     return 0.0 if value is None else float(value)
 
 
@@ -114,7 +114,7 @@ def summarize_match_clusters(matches: DataFrame) -> DataFrame:
     """
 
     def all_rows_have_sub_type(sub_type: str) -> Column:
-        return F.bool_and(F.col("match_sub_type").eqNullSafe(sub_type))
+        return F.bool_and(F.equal_null(F.col("match_sub_type"), F.lit(sub_type)))
 
     # Structs keep a null candidate ID apart from a non-candidate side.
     candidate_side = F.array(
@@ -210,6 +210,7 @@ def compute_cluster_stats(inputs: MetricInputs) -> list[MetricRow]:
             column_name, (99, 75, 50, 25), {"std": F.stddev(column_name)}
         )
         stats = relevant.agg(*_alias_stat_columns(stat_columns)).first()
+        assert stats is not None
         rows += _build_stat_metric_rows(metric_id_prefix, stats, stat_columns)
     return rows
 
@@ -253,7 +254,7 @@ def compute_gers_id_uniqueness(inputs: MetricInputs) -> list[MetricRow]:
 
 def _filter_non_history_candidates(inputs: MetricInputs) -> DataFrame:
     """Filter to candidates that setup did not already match through history."""
-    return inputs.finalized_candidates.where(F.col("base_ids").isNull())
+    return inputs.finalized_candidates.where(F.isnull(F.col("base_ids")))
 
 
 def _filter_candidates_passing_blocking(
@@ -306,6 +307,7 @@ def compute_blocking_metrics(inputs: PlacesMetricInputs) -> list[MetricRow]:
         F.percentile("partner_count", 0.99).alias("p99"),
         F.max("partner_count").alias("max"),
     ).first()
+    assert partners is not None
     rows: list[MetricRow] = [
         ("MatchBlockingTotalCandidates", float(total), ""),
         ("MatchBlockingPassedCandidates", float(passed), ""),
@@ -333,7 +335,7 @@ def compute_match_rates(inputs: PlacesMetricInputs) -> list[MetricRow]:
     """
     candidates = _count_distinct_ids(inputs.finalized_candidates)
     history = _count_distinct_ids(
-        inputs.finalized_candidates.where(F.col("base_ids").isNotNull())
+        inputs.finalized_candidates.where(F.isnotnull(F.col("base_ids")))
     )
     matched = (
         summarize_match_clusters(inputs.matches)
@@ -370,6 +372,7 @@ def compute_score_distribution(inputs: PlacesMetricInputs) -> list[MetricRow]:
             for name, low, high in SCORE_BUCKETS
         ),
     ).first()
+    assert row is not None
     total = row["total"]
     if total == 0:
         return []

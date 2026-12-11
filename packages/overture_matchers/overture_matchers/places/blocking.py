@@ -178,7 +178,9 @@ def get_blocking_pairs(
         Checkpoint the result so blocking runs once.
     """
     spark = candidates.sparkSession
-    shuffle_partitions = int(spark.conf.get(SHUFFLE_PARTITIONS_CONF))
+    shuffle_partitions_value = spark.conf.get(SHUFFLE_PARTITIONS_CONF)
+    assert shuffle_partitions_value is not None
+    shuffle_partitions = int(shuffle_partitions_value)
     record_columns = [*RECORD_KEY, *PAIR_COLUMNS]
     unioned = (
         candidates.select(*record_columns)
@@ -217,12 +219,12 @@ def get_blocking_pairs(
         .join(
             left,
             (F.col("left.id") == F.col("pairs.id"))
-            & F.col("left.provider").eqNullSafe(F.col("pairs.provider")),
+            & F.equal_null(F.col("left.provider"), F.col("pairs.provider")),
         )
         .join(
             right,
             (F.col("right.id") == F.col("pairs.base_id"))
-            & F.col("right.provider").eqNullSafe(F.col("pairs.base_provider")),
+            & F.equal_null(F.col("right.provider"), F.col("pairs.base_provider")),
         )
         .select(
             *[

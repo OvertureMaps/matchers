@@ -27,6 +27,7 @@ def check_candidate_ids_are_unique(candidates: DataFrame) -> None:
         F.count_distinct("id").alias("distinct_ids"),
         F.count("id").alias("non_null_ids"),
     ).first()
+    assert counts is not None
     null_ids = counts["rows"] - counts["non_null_ids"]
     repeated_ids = counts["non_null_ids"] - counts["distinct_ids"]
     if null_ids or repeated_ids:

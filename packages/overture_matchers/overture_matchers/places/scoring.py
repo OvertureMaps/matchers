@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pyspark.ml.functions import array_to_vector
 from pyspark.sql import functions as F
@@ -50,7 +50,7 @@ class PlacesPairScorer:
     @classmethod
     def from_config(
         cls,
-        config: dict,
+        config: dict[str, Any],
         get_token_idf_lookups: Callable[[], features.TokenIdfLookups],
         compute_unique_name_bin: Callable[[Column, Column, Column], Column],
         predict_scores: Callable[[list[Column]], Column],
@@ -135,7 +135,7 @@ _EMBEDDING_SPECS = (
 def _compute_text_hash(text: Column) -> Column:
     """Return the SHA-256 hex digest of ``text``, or null if it is null or blank."""
     return F.when(
-        text.isNull() | (F.length(F.trim(text)) == 0), F.lit(None).cast("string")
+        F.isnull(text) | (F.length(F.trim(text)) == 0), F.lit(None).cast("string")
     ).otherwise(F.sha2(text, 256))
 
 
@@ -159,7 +159,7 @@ def _attach_cached_embeddings(
         needed_hashes = (
             pairs.select(F.col(hash_columns[""]).alias("hash"))
             .unionByName(pairs.select(F.col(hash_columns["base_"]).alias("hash")))
-            .filter(F.col("hash").isNotNull())
+            .filter(F.isnotnull(F.col("hash")))
             .distinct()
         )
         # One vector per hash, so a cache holding a hash twice cannot duplicate
@@ -198,6 +198,7 @@ def _build_scoring_feature_column(
             scorer.compute_unique_name_bin
         )
     else:
+        assert feature.build_column is not None
         column = feature.build_column()
     return column.alias(feature.name)
 
@@ -224,6 +225,7 @@ def score_pairs(
     udf_column = "_python_udf_features"
     scored = pairs
     if scorer.needs_embeddings:
+        assert embeddings_cache is not None
         scored = _attach_cached_embeddings(scored, embeddings_cache)
     udf_features = [f for f in scorer.scoring_features if f.kind == "python_udf"]
     if udf_features:

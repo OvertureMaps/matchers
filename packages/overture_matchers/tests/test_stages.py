@@ -69,7 +69,7 @@ def test_marker_is_written_only_after_all_outputs(spark, tmp_path):
 
 
 def test_run_stage_ignores_unresolvable_parameter_annotations(spark, tmp_path):
-    def stage(n: "OnlyForTypeCheckers") -> Out:  # noqa: F821
+    def stage(n: "OnlyForTypeCheckers") -> Out:  # noqa: F821  # ty: ignore[unresolved-reference]  # intentionally unresolvable annotation
         return Out(spark.range(n), spark.range(n))
 
     out = run_stage(spark, make_config(tmp_path), "place", stage, 1)

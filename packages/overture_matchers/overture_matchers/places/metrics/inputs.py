@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 import random
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from overture_matchers.core import io
@@ -47,13 +47,36 @@ class PlacesMetricInputs(MetricInputs):
 
     @classmethod
     def from_shared_inputs(
-        cls, shared: MetricInputs, **places_fields: object
+        cls,
+        shared: MetricInputs,
+        *,
+        blocking_pairs: DataFrame | None = None,
+        scores: DataFrame | None = None,
+        score_sample: DataFrame | None = None,
+        feature_order: tuple[str, ...] = (),
+        reference_dataset: DataFrame | None = None,
+        previous_metrics: DataFrame | None = None,
     ) -> PlacesMetricInputs:
-        """Add the places fields to ``shared``. Fields passed here replace shared ones."""
-        shared_fields = {
-            field.name: getattr(shared, field.name) for field in fields(shared)
-        }
-        return cls(**(shared_fields | places_fields))
+        """Add the places fields to ``shared``. ``previous_metrics`` overrides ``shared`` when set."""
+        return cls(
+            candidates=shared.candidates,
+            baseline=shared.baseline,
+            finalized_candidates=shared.finalized_candidates,
+            finalized_baseline=shared.finalized_baseline,
+            matches=shared.matches,
+            results=shared.results,
+            provider=shared.provider,
+            previous_metrics=(
+                shared.previous_metrics
+                if previous_metrics is None
+                else previous_metrics
+            ),
+            blocking_pairs=blocking_pairs,
+            scores=scores,
+            score_sample=score_sample,
+            feature_order=feature_order,
+            reference_dataset=reference_dataset,
+        )
 
 
 def sample_score_files(spark: SparkSession, scores: DataFrame) -> DataFrame:
@@ -68,7 +91,10 @@ def sample_score_files(spark: SparkSession, scores: DataFrame) -> DataFrame:
     random.Random(SAMPLE_SEED).shuffle(parquet_files)
     # overture_spark has no file size helper yet. See OvertureMaps/overture-core#179.
     jvm = spark._jvm  # noqa: SLF001
-    hadoop_conf = spark._jsc.hadoopConfiguration()  # noqa: SLF001
+    jsc = spark._jsc  # noqa: SLF001
+    assert jvm is not None
+    assert jsc is not None
+    hadoop_conf = jsc.hadoopConfiguration()
     selected_files, accumulated_bytes = [], 0
     for file_uri in parquet_files:
         if accumulated_bytes >= SAMPLE_BYTES:
@@ -107,22 +133,29 @@ def _read_model_jar_inputs(
     The reference dataset comes from ``model_tests_jar`` when it is set, and from
     ``model_jar`` otherwise.
     """
+    model_jar_path = config.model_jar
+    if model_jar_path is None:
+        return (), None
     jar = _try_load_optional_input(
-        "feature stats", lambda: model_jar.open_model_jar(spark, config.model_jar)
+        "feature stats", lambda: model_jar.open_model_jar(spark, model_jar_path)
     )
     if jar is None:
         return (), None
     reference_dataset = None
+    model_tests_jar = config.model_tests_jar
     with jar:
-        feature_order = _try_load_optional_input(
-            "feature stats", lambda: model_jar.read_feature_order(jar)
+        feature_order = (
+            _try_load_optional_input(
+                "feature stats", lambda: model_jar.read_feature_order(jar)
+            )
+            or ()
         )
-        if feature_order and config.model_tests_jar is None:
+        if feature_order and model_tests_jar is None:
             reference_dataset = _read_reference_dataset(spark, jar, config.output_path)
-    if feature_order and config.model_tests_jar is not None:
+    if feature_order and model_tests_jar is not None:
         tests_jar = _try_load_optional_input(
             "reference z-scores",
-            lambda: model_jar.open_model_jar(spark, config.model_tests_jar),
+            lambda: model_jar.open_model_jar(spark, model_tests_jar),
         )
         if tests_jar is not None:
             with tests_jar:
@@ -131,7 +164,7 @@ def _read_model_jar_inputs(
                 )
     if feature_order and reference_dataset is None:
         logger.warning("Found no reference dataset; skipping reference z-scores")
-    return feature_order or (), reference_dataset
+    return feature_order, reference_dataset
 
 
 def load_places_metric_inputs(
@@ -154,6 +187,7 @@ def load_places_metric_inputs(
             "feature stats", lambda: sample_score_files(spark, scores)
         )
         feature_order, reference_dataset = _read_model_jar_inputs(spark, config)
+    previous_metrics_path = config.previous_metrics_path
     return PlacesMetricInputs.from_shared_inputs(
         shared,
         blocking_pairs=_try_load_optional_input(
@@ -168,8 +202,8 @@ def load_places_metric_inputs(
         reference_dataset=reference_dataset,
         previous_metrics=_try_load_optional_input(
             "previous release z-scores",
-            lambda: spark.read.parquet(config.previous_metrics_path),
+            lambda: spark.read.parquet(previous_metrics_path),
         )
-        if config.previous_metrics_path
+        if previous_metrics_path is not None
         else None,
     )

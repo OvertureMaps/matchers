@@ -62,9 +62,9 @@ def serialize_name_h3_bloom_filter(spark, names):
 
 def build_stand_in_unique_name_bin(name, latitude, longitude):
     normalized = F.trim(F.lower(name))
-    valid_point = latitude.isNotNull() & longitude.isNotNull()
+    valid_point = F.isnotnull(latitude) & F.isnotnull(longitude)
     return (
-        F.when(~valid_point | normalized.isNull() | (normalized == ""), F.lit(0))
+        F.when(~valid_point | F.isnull(normalized) | (normalized == ""), F.lit(0))
         .when(normalized.isin(*NAME_H3_GE10), F.lit(2))
         .when(normalized.isin(*NAME_H3_GE2), F.lit(1))
         .otherwise(F.lit(0))
@@ -106,7 +106,7 @@ def scoring_jar(spark, jar, tmp_path_factory):
             serialize_name_h3_bloom_filter(spark, NAME_H3_GE10),
         )
     spark.sparkContext.addFile(str(path))
-    if MODEL_JAR:
+    if bool(MODEL_JAR):
         yield str(path)
         return
     patcher = pytest.MonkeyPatch()
@@ -406,9 +406,10 @@ def test_python_udf_features_weigh_names_by_their_difference():
         },
     )
     pair = features.CandidatePairRow(pair_row, LOOKUPS)
-    out = {
-        feature.name: feature.feature_function(pair) for feature in PYTHON_UDF_FEATURES
-    }
+    out = {}
+    for feature in PYTHON_UDF_FEATURES:
+        assert feature.feature_function is not None
+        out[feature.name] = feature.feature_function(pair)
     strict = 1.0 - 0.9
     assert out["name_similarity"] == pytest.approx(0.9)
     assert out["name_strict_prefix_score"] == pytest.approx(strict)

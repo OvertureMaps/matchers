@@ -50,7 +50,9 @@ def compute_connected_components(edges: DataFrame) -> DataFrame:
         .union(edges.select(F.col("dst").alias("id")))
         .distinct()
     )
-    graph = spark._jvm.org.graphframes.GraphFrame(  # noqa: SLF001
+    jvm = spark._jvm  # noqa: SLF001
+    assert jvm is not None
+    graph = jvm.org.graphframes.GraphFrame(
         vertices._jdf,  # noqa: SLF001
         edges._jdf,  # noqa: SLF001
     )

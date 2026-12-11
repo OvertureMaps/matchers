@@ -43,14 +43,14 @@ def _classify_clusters(matches: DataFrame) -> DataFrame:
     cluster_window = Window.partitionBy("cluster_id")
     cluster_size = F.count(F.lit(1)).over(cluster_window)
     all_baseline_baseline = F.bool_and(
-        F.col("match_sub_type").eqNullSafe(BASELINE_BASELINE)
+        F.equal_null(F.col("match_sub_type"), F.lit(BASELINE_BASELINE))
     ).over(cluster_window)
     all_candidate_candidate = F.bool_and(
-        F.col("match_sub_type").eqNullSafe(CANDIDATE_CANDIDATE)
+        F.equal_null(F.col("match_sub_type"), F.lit(CANDIDATE_CANDIDATE))
     ).over(cluster_window)
     cluster_type = (
         F.when(
-            (cluster_size == 1) & F.col("match_type").eqNullSafe(NO_MATCH),
+            (cluster_size == 1) & F.equal_null(F.col("match_type"), F.lit(NO_MATCH)),
             "nomatch",
         )
         .when(all_baseline_baseline, "baseline_only")
@@ -106,7 +106,9 @@ def _select_best_baseline_match(classified_matches: DataFrame) -> DataFrame:
     4. Larger baseline IDs rank higher, then larger candidate IDs.
     """
     best_match_pairs = classified_matches.where(F.col("_cluster_type") == "best_match")
-    is_candidate_baseline_pair = F.col("match_sub_type").eqNullSafe(CANDIDATE_BASELINE)
+    is_candidate_baseline_pair = F.equal_null(
+        F.col("match_sub_type"), F.lit(CANDIDATE_BASELINE)
+    )
     per_baseline_id = (
         best_match_pairs.groupBy("cluster_id", "base_id")
         .agg(
@@ -118,7 +120,7 @@ def _select_best_baseline_match(classified_matches: DataFrame) -> DataFrame:
                 )
             ).alias("best"),
         )
-        .where(F.col("best").isNotNull())
+        .where(F.isnotnull(F.col("best")))
     )
     ranked = per_baseline_id.select(
         "cluster_id",
@@ -163,7 +165,7 @@ def _join_on_cluster_id(
     """Join on ``cluster_id``, treating a null ``cluster_id`` as one cluster."""
     joined = left.alias("left").join(
         right.alias("right"),
-        F.col("left.cluster_id").eqNullSafe(F.col("right.cluster_id")),
+        F.equal_null(F.col("left.cluster_id"), F.col("right.cluster_id")),
         how,
     )
     return joined.drop(F.col("right.cluster_id")) if how != "left_anti" else joined
@@ -232,7 +234,7 @@ def select_best_matches_and_fallout(
             candidate_ids_by_cluster,
             selected_matches.select("cluster_id", F.col("id").alias("duplicate_of")),
         )
-        .where(~F.col("id").eqNullSafe(F.col("duplicate_of")))
+        .where(~F.equal_null(F.col("id"), F.col("duplicate_of")))
         .select("id", "duplicate_of")
         .distinct()
     )

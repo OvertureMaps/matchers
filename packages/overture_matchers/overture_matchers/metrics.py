@@ -144,7 +144,7 @@ def compute_match_result_breakdown(inputs: MetricInputs) -> list[MetricRow]:
         results.select("id"), "id", "left_anti"
     ).select("id")
     from_others = _filter_active_records(baseline).where(
-        ~F.col("provider").eqNullSafe(inputs.provider)
+        ~F.equal_null(F.col("provider"), F.lit(inputs.provider))
     )
     dropped_ids = dropped_records.distinct().join(
         from_others.select("id"), "id", "left_anti"
@@ -167,7 +167,7 @@ def compute_match_result_breakdown(inputs: MetricInputs) -> list[MetricRow]:
 def compute_history_match_metrics(inputs: MetricInputs) -> list[MetricRow]:
     """Compute candidates that setup matched through history, and their share."""
     total = inputs.finalized_candidates.count()
-    matched = inputs.finalized_candidates.where(F.col("base_ids").isNotNull()).count()
+    matched = inputs.finalized_candidates.where(F.isnotnull(F.col("base_ids"))).count()
     rate = round_half_up(compute_percentage(matched, total), 2)
     return [
         ("MatchHistoryMatchCount", float(matched), ""),

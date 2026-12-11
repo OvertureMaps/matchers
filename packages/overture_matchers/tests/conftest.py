@@ -22,7 +22,7 @@ LIBPOSTAL_DATA = os.environ.get("LIBPOSTAL_DATA_DIR")
 
 def pytest_collection_modifyitems(items):
     # Set REQUIRE_PRIVATE_INPUTS where the inputs exist, so a missing one fails.
-    if os.environ.get("REQUIRE_PRIVATE_INPUTS"):
+    if bool(os.environ.get("REQUIRE_PRIVATE_INPUTS")):
         return
     skips = {
         "normalizer": (MODEL_JAR, "set PLACES_MATCHER_MODEL_JAR"),
@@ -30,7 +30,7 @@ def pytest_collection_modifyitems(items):
     }
     for item in items:
         for marker, (value, reason) in skips.items():
-            if marker in item.keywords and not value:
+            if marker in item.keywords and not bool(value):
                 item.add_marker(pytest.mark.skip(reason=reason))
 
 
@@ -57,10 +57,12 @@ def spark():
             "spark.ui.enabled": "false",
             # UTC keeps timestamp results independent of the machine's timezone.
             "spark.sql.session.timeZone": "UTC",
-            **({"spark.jars": MODEL_JAR} if MODEL_JAR else {}),
+            **(
+                {"spark.jars": MODEL_JAR} if MODEL_JAR is not None and MODEL_JAR else {}
+            ),
             **(
                 {"spark.sedona.libpostal.dataDir": LIBPOSTAL_DATA}
-                if LIBPOSTAL_DATA
+                if LIBPOSTAL_DATA is not None and LIBPOSTAL_DATA
                 else {}
             ),
         },

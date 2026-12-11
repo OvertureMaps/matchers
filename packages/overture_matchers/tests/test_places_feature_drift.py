@@ -4,6 +4,7 @@
 
 import json
 import zipfile
+from typing import Any
 
 from overture_matchers.places import model_jar
 from overture_matchers.places.metrics.feature_drift import (
@@ -12,10 +13,19 @@ from overture_matchers.places.metrics.feature_drift import (
 )
 from overture_matchers.places.metrics.inputs import PlacesMetricInputs
 
+_UNUSED_DF: Any = None
+
 
 def build_feature_inputs(**feature_inputs):
     return PlacesMetricInputs(
-        None, None, None, None, None, None, "acme", **feature_inputs
+        _UNUSED_DF,
+        _UNUSED_DF,
+        _UNUSED_DF,
+        _UNUSED_DF,
+        _UNUSED_DF,
+        _UNUSED_DF,
+        "acme",
+        **feature_inputs,
     )
 
 

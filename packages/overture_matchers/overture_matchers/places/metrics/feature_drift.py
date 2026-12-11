@@ -54,6 +54,7 @@ def compute_feature_stats(inputs: PlacesMetricInputs) -> list[MetricRow]:
             F.percentile(feature_name, 0.9).alias(f"p90{index}"),
         ]
     row = sample.agg(*aggregations).first()
+    assert row is not None
     rows: list[MetricRow] = []
     current_means = {}
     for index, feature_name in enumerate(feature_names):
@@ -99,6 +100,7 @@ def _compute_reference_z_scores(
             F.stddev(feature_column).alias(f"std{index}"),
         ]
     row = reference_dataset.agg(*aggregations).first()
+    assert row is not None
     rows = []
     for index, feature_name in enumerate(available_features):
         standard_deviation = row[f"std{index}"]
@@ -123,7 +125,7 @@ def _read_previous_feature_stats(
     """Return the previous run's stats for each feature, keyed by stat name."""
     stats_by_feature: dict[str, dict[str, float]] = {}
     previous_rows = previous_metrics.where(
-        F.col("metric_id").startswith(FEATURE_STAT_PREFIX)
+        F.startswith(F.col("metric_id"), F.lit(FEATURE_STAT_PREFIX))
     ).collect()
     for row in previous_rows:
         feature_name = row["metric_id"][len(FEATURE_STAT_PREFIX) :]

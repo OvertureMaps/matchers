@@ -20,7 +20,8 @@ Tests need Java 17 for the local Spark session. The first test run downloads abo
 
 ```sh
 uv sync                                        # root: ruff
-cd packages/overture_matchers && uv sync       # package: pytest, pyspark, sedona
+cd packages/overture_matchers && uv sync       # package: pytest, pyspark, sedona, ty
+uv run ty check                                # from packages/overture_matchers
 uv run pytest                                  # from packages/overture_matchers
 uv run ruff check . && uv run ruff format --check .   # from the repo root
 ```

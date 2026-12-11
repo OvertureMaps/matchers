@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from functools import cached_property
 from operator import attrgetter
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import numpy as np
 from pyspark.sql import Column
@@ -62,7 +62,7 @@ class CandidatePairRow:
         self.pair_row = pair_row
         self.token_idf_lookups = token_idf_lookups
 
-    def get_column_pair(self, column: str) -> tuple:
+    def get_column_pair(self, column: str) -> tuple[Any, Any]:
         """Read ``column`` from both sides of the pair.
 
         Args:
@@ -126,7 +126,7 @@ def _calculate_equality_or_unavailable(
 ) -> Column:
     """Return 1.0 or 0.0 for present values, and -1.0 when either side is null or empty."""
     left, right = F.col(left_column), F.col(right_column)
-    unavailable = left.isNull() | right.isNull() | (left == "") | (right == "")
+    unavailable = F.isnull(left) | F.isnull(right) | (left == "") | (right == "")
     same = equality_condition if equality_condition is not None else left == right
     return F.when(unavailable, F.lit(-1.0)).when(same, F.lit(1.0)).otherwise(F.lit(0.0))
 
@@ -137,8 +137,8 @@ def calculate_phone_number_similarity_availability() -> Column:
     suffix_length = 6
     left, right = F.col("normalized_phone"), F.col("base_normalized_phone")
     country_unknown = (
-        F.col("country").isNull()
-        | F.col("base_country").isNull()
+        F.isnull(F.col("country"))
+        | F.isnull(F.col("base_country"))
         | (F.col("country") == "")
         | (F.col("base_country") == "")
     )
@@ -182,7 +182,7 @@ def calculate_name_tfidf_overlap() -> Column:
 def calculate_phone_last_digits_match() -> Column:
     """Return 1.0 if the last four phone digits match, 0.0 if they differ, or null if either phone is missing."""
     left, right = F.col("normalized_phone"), F.col("base_normalized_phone")
-    missing = left.isNull() | right.isNull() | (left == "") | (right == "")
+    missing = F.isnull(left) | F.isnull(right) | (left == "") | (right == "")
     return F.when(missing, F.lit(None).cast("double")).otherwise(
         (left.substr(-4, 4) == right.substr(-4, 4)).cast("double")
     )
@@ -192,7 +192,7 @@ def calculate_website_domain_match() -> Column:
     """Return 1 if both places share a website domain, 0 if they do not, or -1 if either has none."""
     left, right = F.col("website_domains"), F.col("base_website_domains")
     missing = (
-        left.isNull() | right.isNull() | (F.size(left) <= 0) | (F.size(right) <= 0)
+        F.isnull(left) | F.isnull(right) | (F.size(left) <= 0) | (F.size(right) <= 0)
     )
     return (
         F.when(missing, F.lit(-1))
@@ -232,7 +232,12 @@ def _compute_cosine_similarity(
 
     Returns None if either vector is missing or their lengths differ.
     """
-    if not left_vector or not right_vector or len(left_vector) != len(right_vector):
+    if (
+        left_vector is None
+        or right_vector is None
+        or not left_vector
+        or len(left_vector) != len(right_vector)
+    ):
         return None
     dot = int(
         np.dot(
@@ -257,7 +262,7 @@ _get_address_idf = attrgetter("compute_address_idf")
 
 def _build_python_udf_feature(
     name: str,
-    function: Callable,
+    function: Callable[..., Any],
     column: str,
     *,
     idf: Callable[[TokenIdfLookups], Callable[[str], float]] | None = None,
@@ -282,10 +287,12 @@ def _build_python_udf_feature(
 
     def compute_feature_for_row(pair: CandidatePairRow) -> float | None:
         extra = [idf(pair.token_idf_lookups)] if idf else []
-        value = function(*pair.get_column_pair(column), *extra)
+        value: Any = function(*pair.get_column_pair(column), *extra)
+        if value is None:
+            return None
         if weigh_by_name_difference:
-            return value * pair.name_difference
-        return int(value) if isinstance(dtype, IntegerType) else value
+            return float(value * pair.name_difference)
+        return int(value) if isinstance(dtype, IntegerType) else float(value)
 
     input_columns = (column, "name_clean") if weigh_by_name_difference else (column,)
     return ScoringFeature(
@@ -499,17 +506,20 @@ def compute_python_udf_features(
             column for feature in udf_features for column in feature.input_columns
         )
     )
-    schema = StructType(
-        [StructField(feature.name, feature.dtype) for feature in udf_features]
-    )
+    feature_specs: list[
+        tuple[str, DataType, Callable[[CandidatePairRow], float | None]]
+    ] = []
+    for feature in udf_features:
+        assert feature.dtype is not None
+        assert feature.feature_function is not None
+        feature_specs.append((feature.name, feature.dtype, feature.feature_function))
+    schema = StructType([StructField(name, dtype) for name, dtype, _ in feature_specs])
     inputs = F.struct(
         *input_columns, *[f"base_{column_name}" for column_name in input_columns]
     )
 
-    def compute_features_for_row(pair_row: Row) -> dict:
+    def compute_features_for_row(pair_row: Row) -> dict[str, float | None]:
         pair = CandidatePairRow(pair_row, get_token_idf_lookups())
-        return {
-            feature.name: feature.feature_function(pair) for feature in udf_features
-        }
+        return {name: feature_fn(pair) for name, _, feature_fn in feature_specs}
 
     return F.udf(compute_features_for_row, schema)(inputs)

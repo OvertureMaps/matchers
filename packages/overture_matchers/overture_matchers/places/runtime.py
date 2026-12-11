@@ -40,6 +40,7 @@ def register_text_udfs(spark: SparkSession) -> None:
     )
     # The text UDFs and their filter resource live in the model jar.
     jvm = spark.sparkContext._jvm  # noqa: SLF001
+    assert jvm is not None
     bloom_class = jvm.org.apache.spark.util.Utils.classForName(
         _BLOOM_FEATURES_CLASS, True, False
     )
@@ -65,6 +66,7 @@ def register_unique_name_h3_bin_udf(
     """Register the JVM UDF that bins how often a name repeats in an H3 cell."""
     # The unique-name Bloom filter UDF lives in the model jar.
     jvm = spark.sparkContext._jvm  # noqa: SLF001
+    assert jvm is not None
     jvm.org.overturemaps.places.features.BloomFeatures.registerUniqueName(
         spark._jsparkSession,  # noqa: SLF001
         _UNIQUE_NAME_H3_BIN_UDF,
