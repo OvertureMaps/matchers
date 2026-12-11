@@ -15,22 +15,66 @@ from overture_matchers.core.config import LIBPOSTAL_DATA_DIR_CONF, rewrite_s3_to
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
 
+SPARK_ARCHIVES_CONF = "spark.archives"
+_ARCHIVE_SUFFIXES = (".tar.gz", ".tgz", ".tar", ".zip", ".jar")
+
+
+def _extract_uri_basename(uri: str) -> str:
+    stripped = uri.rstrip("/")
+    path = urlparse(stripped).path.rstrip("/")
+    return (path or stripped).rsplit("/", 1)[-1]
+
+
+def _get_configured_archive_names(spark: SparkSession) -> set[str]:
+    raw = spark.conf.get(SPARK_ARCHIVES_CONF, None)
+    if not raw:
+        return set()
+    names = set()
+    for entry in raw.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        fragment = urlparse(entry).fragment
+        names.add(fragment or _extract_uri_basename(entry))
+    return names
+
 
 def ship_libpostal_data_to_workers(spark: SparkSession) -> None:
     """Send remote libpostal data to the workers.
 
     Args:
-        spark: The session. ``spark.sedona.libpostal.dataDir`` must name the
-            unpacked v1.0.0 libpostal data.
+        spark: The session. ``spark.sedona.libpostal.dataDir`` must point to
+            the libpostal v1.0.0 data, as an unpacked local directory, a remote
+            directory, or a remote archive (``.tar.gz``, ``.tgz``, ``.tar``,
+            ``.zip``, or ``.jar``) packed flat without a top-level folder.
 
     Raises:
-        ValueError: The libpostal data dir is not set. Sedona's default
-            model would change addresses outside the US.
+        ValueError: ``spark.sedona.libpostal.dataDir`` is unset, points to a
+            local archive, or carries a ``#alias`` fragment.
     """
     data_dir = spark.conf.get(LIBPOSTAL_DATA_DIR_CONF, None)
     if not data_dir:
         raise ValueError(f"set {LIBPOSTAL_DATA_DIR_CONF} to the libpostal v1.0.0 data")
-    # Local data dirs work as-is. Sedona 1.9+ finds remote data among the
-    # shipped files by its folder name.
-    if urlparse(data_dir).scheme not in ("", "file"):
-        spark.sparkContext.addFile(rewrite_s3_to_s3a(data_dir), recursive=True)
+    parsed = urlparse(data_dir)
+    # Sedona resolves SparkFiles by the URI path basename and ignores #fragments.
+    if parsed.fragment:
+        raise ValueError(
+            f"{LIBPOSTAL_DATA_DIR_CONF} cannot use #{parsed.fragment}; "
+            f"omit the fragment or ship the archive via {SPARK_ARCHIVES_CONF}"
+        )
+    target_name = _extract_uri_basename(data_dir)
+    is_archive = target_name.lower().endswith(_ARCHIVE_SUFFIXES)
+    if parsed.scheme in ("", "file"):
+        if is_archive:
+            raise ValueError(
+                f"{LIBPOSTAL_DATA_DIR_CONF} cannot be a local archive ({data_dir!r}); "
+                "unpack it locally or use a remote archive URI"
+            )
+        return
+    if target_name in _get_configured_archive_names(spark):
+        return
+    uri = rewrite_s3_to_s3a(data_dir)
+    if is_archive:
+        spark.sparkContext.addArchive(uri)
+    else:
+        spark.sparkContext.addFile(uri, recursive=True)
