@@ -33,7 +33,7 @@ Places jobs also need `spark.sedona.libpostal.dataDir` set to the libpostal v1.0
 - A remote archive URI ending in `.tar.gz`, `.tgz`, `.tar`, `.zip`, or `.jar`, shipped and unpacked on every node with `sc.addArchive`. Pack the archive flat so `address_expansions/`, `address_parser/`, and `language_classifier/` sit at the archive root without a top-level wrapper folder. Omit `#alias` fragments from `spark.sedona.libpostal.dataDir`, because Sedona looks up the URI path basename via `SparkFiles.get`.
 - A remote directory URI, shipped with `sc.addFile(..., recursive=True)`.
 
-If `spark.archives` already supplies an archive whose `#alias` (or filename, when `#alias` is omitted) matches the basename of `spark.sedona.libpostal.dataDir`, the job skips shipping it again.
+If `spark.archives` or `sc.addArchive` already supplies an archive whose `#alias` (or filename, when `#alias` is omitted) matches the basename of `spark.sedona.libpostal.dataDir`, the job skips shipping it again.
 
 ## Run folder
 
