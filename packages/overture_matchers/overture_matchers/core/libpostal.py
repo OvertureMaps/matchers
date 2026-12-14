@@ -25,17 +25,34 @@ def _extract_uri_basename(uri: str) -> str:
     return (path or stripped).rsplit("/", 1)[-1]
 
 
-def _get_configured_archive_names(spark: SparkSession) -> set[str]:
+def _extract_archive_name(entry: str) -> str:
+    fragment = urlparse(entry).fragment
+    return fragment or _extract_uri_basename(entry)
+
+
+def _get_runtime_archive_uris(spark: SparkSession) -> list[str]:
+    jsc = getattr(spark.sparkContext, "_jsc", None)
+    if jsc is None:
+        return []
+    archives = jsc.sc().listArchives()
+    size = archives.size() if hasattr(archives, "size") else None
+    if not isinstance(size, int):
+        return []
+    return [str(archives.apply(i)) for i in range(size)]
+
+
+def _get_registered_archive_names(spark: SparkSession) -> set[str]:
+    names: set[str] = set()
     raw = spark.conf.get(SPARK_ARCHIVES_CONF, None)
-    if not raw:
-        return set()
-    names = set()
-    for entry in raw.split(","):
+    if raw:
+        for entry in raw.split(","):
+            entry = entry.strip()
+            if entry:
+                names.add(_extract_archive_name(entry))
+    for entry in _get_runtime_archive_uris(spark):
         entry = entry.strip()
-        if not entry:
-            continue
-        fragment = urlparse(entry).fragment
-        names.add(fragment or _extract_uri_basename(entry))
+        if entry:
+            names.add(_extract_archive_name(entry))
     return names
 
 
@@ -71,7 +88,7 @@ def ship_libpostal_data_to_workers(spark: SparkSession) -> None:
                 "unpack it locally or use a remote archive URI"
             )
         return
-    if target_name in _get_configured_archive_names(spark):
+    if target_name in _get_registered_archive_names(spark):
         return
     uri = rewrite_s3_to_s3a(data_dir)
     if is_archive:
