@@ -27,6 +27,9 @@ def test_from_params_fills_defaults_and_parses_types():
     assert config.embeddings_cache_table is None
     assert config.model_jar is None
     assert config.blocking_resolution is None
+    assert config.mode == "conflation"
+    assert RunConfig.from_params(PARAMS | {"mode": "linkage"}).mode == "linkage"
+    assert RunConfig.from_params(PARAMS | {"mode": " LINKAGE "}).mode == "linkage"
     assert (
         RunConfig.from_params(PARAMS | {"outputDebug": "false"}).output_debug is False
     )
@@ -84,6 +87,8 @@ def test_from_params_rejects_missing_required_bad_bool_and_bad_map():
         RunConfig.from_params({k: v for k, v in PARAMS.items() if k != "provider"})
     with pytest.raises(ValueError, match="true or false"):
         RunConfig.from_params(PARAMS | {"matchHistory": "maybe"})
+    with pytest.raises(ValueError, match="mode must be one of"):
+        RunConfig.from_params(PARAMS | {"mode": "invalid"})
     for bad_resolution in (True, "abc", 0, 24):
         with pytest.raises(ValueError, match="blockingResolution"):
             RunConfig.from_params(PARAMS | {"blockingResolution": bad_resolution})

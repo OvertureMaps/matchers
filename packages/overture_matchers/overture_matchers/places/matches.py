@@ -97,24 +97,8 @@ def _require_non_null_score(pair_id: Column, composite_score: Column) -> Column:
     return F.coalesce(checked.otherwise(composite_score), F.lit(0.0))
 
 
-def build_clustered_match_rows(
-    accepted_pairs: DataFrame, components: DataFrame
-) -> DataFrame:
-    """Build one MATCH row per accepted pair, in the cluster of its ``id``.
-
-    Blocking self-joins on ``id < base_id``, so baseline-candidate pairs can
-    arrive with the baseline record on the ``id`` side. This function swaps
-    those pairs so candidates always land on ``id`` and baseline records on
-    ``base_id``, as downstream ID selection expects.
-
-    Args:
-        accepted_pairs: Accepted pairs, in the scored-pair columns.
-        components: ``id`` and ``component`` for every ID in ``accepted_pairs``.
-
-    Returns:
-        ``matches`` rows for all accepted pairs.
-    """
-    aliased_pairs = accepted_pairs.alias("pairs")
+def _build_match_rows(accepted_pairs: DataFrame, cluster_id: Column) -> DataFrame:
+    """Build one MATCH row per accepted pair with the given ``cluster_id`` column."""
     should_swap = (F.col("pairs.record_type") == BASELINE) & (
         F.col("pairs.base_record_type") == CANDIDATE
     )
@@ -140,20 +124,52 @@ def build_clustered_match_rows(
         "composite_score": _require_non_null_score(
             F.col("pairs.id"), F.col("pairs.composite_score")
         ),
-        "cluster_id": F.col("components.component").cast("string"),
+        "cluster_id": cluster_id,
         # Always MATCH. Deriving it from the data keeps it nullable in the
         # written schema, where a literal would be folded to non-nullable.
         "match_type": F.when(sub_type.isNotNull(), F.lit(MATCH)),
         "match_sub_type": sub_type,
         "base_active": F.lit(1),
     }
-    return aliased_pairs.join(
-        components.alias("components"), F.col("pairs.id") == F.col("components.id")
-    ).select(
+    return accepted_pairs.select(
         *(
             columns[column_name].alias(column_name)
             for column_name in MATCH_RESULT_COLUMNS
         )
+    )
+
+
+def build_clustered_match_rows(
+    accepted_pairs: DataFrame, components: DataFrame
+) -> DataFrame:
+    """Build one MATCH row per accepted pair, in the cluster of its ``id``.
+
+    Blocking self-joins on ``id < base_id``, so baseline-candidate pairs can
+    arrive with the baseline record on the ``id`` side. This function swaps
+    those pairs so candidates always land on ``id`` and baseline records on
+    ``base_id``, as downstream ID selection expects.
+
+    Args:
+        accepted_pairs: Accepted pairs, in the scored-pair columns.
+        components: ``id`` and ``component`` for every ID in ``accepted_pairs``.
+
+    Returns:
+        ``matches`` rows for all accepted pairs.
+    """
+    joined = accepted_pairs.alias("pairs").join(
+        components.alias("components"), F.col("pairs.id") == F.col("components.id")
+    )
+    return _build_match_rows(joined, F.col("components.component").cast("string"))
+
+
+def build_linkage_match_rows(accepted_pairs: DataFrame) -> DataFrame:
+    """Build one MATCH row per accepted pair without clustering.
+
+    Uses each pair's candidate ``id`` as ``cluster_id`` so downstream metrics
+    still group pairs per candidate without running GraphFrames.
+    """
+    return _build_match_rows(
+        accepted_pairs.alias("pairs"), F.col("pairs.id").cast("string")
     )
 
 
@@ -202,19 +218,25 @@ def build_no_match_rows(candidates: DataFrame, accepted_pairs: DataFrame) -> Dat
     )
 
 
-def build_match_results(accepted_pairs: DataFrame, candidates: DataFrame) -> DataFrame:
-    """Build the ``matches`` output from clustered pairs and unpaired candidates.
+def build_match_results(
+    accepted_pairs: DataFrame, candidates: DataFrame, linkage: bool = False
+) -> DataFrame:
+    """Build the ``matches`` output from accepted pairs and unpaired candidates.
 
     Args:
         accepted_pairs: Accepted pairs, in the scored-pair columns.
         candidates: Every candidate, with ``id`` and ``provider``.
+        linkage: When true, skip GraphFrames connected components.
 
     Returns:
         NO_MATCH rows, then MATCH rows. Unpaired baseline records don't get a row.
     """
+    no_match_rows = build_no_match_rows(candidates, accepted_pairs)
+    if linkage:
+        return no_match_rows.unionByName(build_linkage_match_rows(accepted_pairs))
     edges = accepted_pairs.select(
         F.col("id").alias("src"), F.col("base_id").alias("dst")
     )
-    return build_no_match_rows(candidates, accepted_pairs).unionByName(
+    return no_match_rows.unionByName(
         build_clustered_match_rows(accepted_pairs, compute_connected_components(edges))
     )

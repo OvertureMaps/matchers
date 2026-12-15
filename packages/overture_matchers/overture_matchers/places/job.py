@@ -20,7 +20,7 @@ from pyspark.sql import functions as F
 
 from overture_matchers import ids
 from overture_matchers.core import io
-from overture_matchers.core.config import RunConfig, rewrite_s3_to_s3a
+from overture_matchers.core.config import LINKAGE_MODE, RunConfig, rewrite_s3_to_s3a
 from overture_matchers.core.libpostal import ship_libpostal_data_to_workers
 from overture_matchers.core.local import run_local
 from overture_matchers.core.stages import (
@@ -82,7 +82,10 @@ from overture_matchers.places.scoring import (
     PlacesPairScorer,
     score_pairs,
 )
-from overture_matchers.places.selection import select_best_matches_and_fallout
+from overture_matchers.places.selection import (
+    select_best_linkage_matches,
+    select_best_matches_and_fallout,
+)
 from overture_matchers.prematch import generate_history_pairs
 
 if TYPE_CHECKING:
@@ -186,6 +189,7 @@ def matching(
     output_path: str | None = None,
     embeddings_cache_table: str | None = None,
     output_debug: bool = True,
+    linkage: bool = False,
 ) -> MatchingOutput:
     """Generate candidate pairs, score them, and cluster the matches.
 
@@ -199,6 +203,8 @@ def matching(
             Loaded before blocking, and only when the model uses cosine features.
         output_debug: Whether ``output_path`` also receives the accepted
             pairs, as ``matches_validated``.
+        linkage: When true, block candidates only against the baseline and skip
+            GraphFrames connected components.
 
     Raises:
         ValueError: If ``output_debug`` is true and ``output_path`` is unset.
@@ -232,6 +238,7 @@ def matching(
             model,
             bind_name_idf_udf(jar_name),
             bind_match_probability_udf(jar_name, BLOCKING_BOOSTER_RESOURCE),
+            linkage=linkage,
         ),
         output_path,
         "blocking",
@@ -256,7 +263,9 @@ def matching(
     else:
         # Clustering and the NO_MATCH rows both read the accepted pairs.
         accepted_pairs = accepted_pairs.persist(StorageLevel.MEMORY_AND_DISK)
-    return MatchingOutput(build_match_results(accepted_pairs, prepared.candidates))
+    return MatchingOutput(
+        build_match_results(accepted_pairs, prepared.candidates, linkage=linkage)
+    )
 
 
 def assign_ids(
@@ -265,8 +274,23 @@ def assign_ids(
     matched: MatchingOutput,
     provider: str,
     output_path: str,
+    linkage: bool = False,
 ) -> AssignIdsOutput:
     """Select the best match in each cluster and assign GERS IDs."""
+    if linkage:
+        selected_matches = select_best_linkage_matches(matched.matches)
+        fallout = raw.candidates.sparkSession.createDataFrame(
+            [], "id string, duplicate_of string"
+        )
+        final = ids.assign_ids(
+            raw.candidates,
+            selected_matches,
+            provider,
+            FEATURE_TYPE,
+            output_path,
+            mint_new_ids=False,
+        )
+        return AssignIdsOutput(final, fallout)
     selected_matches, fallout = select_best_matches_and_fallout(
         matched.matches, prepared.baseline
     )
@@ -336,6 +360,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         match_history=config.match_history,
         blocking_resolution=config.blocking_resolution or BLOCKING_RESOLUTION,
     )
+    linkage = config.mode == LINKAGE_MODE
     matched = run_stage(
         spark,
         config,
@@ -346,6 +371,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         output_path=config.output_path,
         embeddings_cache_table=config.embeddings_cache_table,
         output_debug=config.output_debug,
+        linkage=linkage,
     )
     assigned = run_stage(
         spark,
@@ -357,6 +383,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         matched,
         config.provider,
         output_path=config.output_path,
+        linkage=linkage,
     )
     # Metrics reads the written outputs, so the selection caches are no longer needed.
     spark.catalog.clearCache()

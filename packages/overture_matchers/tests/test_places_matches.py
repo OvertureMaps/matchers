@@ -202,3 +202,33 @@ def test_build_match_results_without_pairs_returns_all_no_match(spark):
     candidates = spark.createDataFrame([("c1", "p")], "id string, provider string")
     out = build_match_results(build_accepted_pairs(spark), candidates).collect()
     assert [(row.id, row.match_type) for row in out] == [("c1", "nomatch")]
+
+
+def test_build_match_results_in_linkage_mode_skips_clustering(spark, monkeypatch):
+    def fail_clustering(_edges):
+        raise AssertionError("GraphFrames should not run in linkage mode")
+
+    monkeypatch.setattr(
+        "overture_matchers.places.matches.compute_connected_components",
+        fail_clustering,
+    )
+    candidates = spark.createDataFrame(
+        [("c1", "p"), ("c2", "p")], "id string, provider string"
+    )
+    accepted_pairs = build_accepted_pairs(
+        spark,
+        ("c1", CANDIDATE, "b1", BASELINE),
+        ("c1", CANDIDATE, "b2", BASELINE),
+    )
+    rows = build_match_results(accepted_pairs, candidates, linkage=True).collect()
+    assert {
+        (row.id, row.base_id, row.match_type, row.cluster_id)
+        for row in rows
+        if row.match_type == "match"
+    } == {
+        ("c1", "b1", "match", "c1"),
+        ("c1", "b2", "match", "c1"),
+    }
+    assert [
+        (row.id, row.match_type) for row in rows if row.match_type == "nomatch"
+    ] == [("c2", "nomatch")]

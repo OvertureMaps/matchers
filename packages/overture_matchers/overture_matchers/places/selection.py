@@ -237,3 +237,21 @@ def select_best_matches_and_fallout(
         .distinct()
     )
     return selected_matches.select("id", "base_id"), fallout
+
+
+def select_best_linkage_matches(matches: DataFrame) -> DataFrame:
+    """Select the single best ``base_id`` per candidate ``id`` for linkage mode.
+
+    Orders each candidate's matches by ``composite_score`` descending and
+    ``base_id`` ascending as tie-breaker. Unmatched candidates keep a null
+    ``base_id``.
+    """
+    ranking = Window.partitionBy("id").orderBy(
+        F.col("composite_score").desc(),
+        F.col("base_id").asc_nulls_last(),
+    )
+    return (
+        matches.withColumn("_rank", F.row_number().over(ranking))
+        .where(F.col("_rank") == 1)
+        .select("id", "base_id")
+    )

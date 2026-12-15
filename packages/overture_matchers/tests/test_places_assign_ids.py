@@ -5,7 +5,10 @@
 import pytest
 
 from overture_matchers.ids import assign_ids
-from overture_matchers.places.selection import select_best_matches_and_fallout
+from overture_matchers.places.selection import (
+    select_best_linkage_matches,
+    select_best_matches_and_fallout,
+)
 
 PAIR_COLUMNS = [
     "cluster_id",
@@ -143,3 +146,56 @@ def test_assign_ids_rejects_null_or_repeated_candidate_ids(spark, tmp_path, ids)
     selected_matches = spark.createDataFrame([("a", None)], "id string, base_id string")
     with pytest.raises(ValueError, match="candidates have"):
         assign_ids(candidates, selected_matches, "acme", "place", str(tmp_path))
+
+
+def test_select_best_linkage_matches_ranks_by_score_and_base_id_tie_breaker(spark):
+    matches = spark.createDataFrame(
+        [
+            # Highest score wins
+            build_match_pair("c1", "c1", "B-low", CANDIDATE_BASELINE_KIND, 0.7),
+            build_match_pair("c1", "c1", "B-high", CANDIDATE_BASELINE_KIND, 0.9),
+            # Tie on score breaks by ascending base_id
+            build_match_pair("c2", "c2", "B-2", CANDIDATE_BASELINE_KIND, 0.8),
+            build_match_pair("c2", "c2", "B-1", CANDIDATE_BASELINE_KIND, 0.8),
+            # Two candidates matching the same base_id both keep it
+            build_match_pair("c3", "c3", "B-1", CANDIDATE_BASELINE_KIND, 0.85),
+            # Unmatched candidate gets null base_id
+            build_match_pair("c4", "c4", None, NO_MATCH_KIND, 0.0),
+        ],
+        PAIR_COLUMNS,
+    )
+    selected_matches = {
+        tuple(row) for row in select_best_linkage_matches(matches).collect()
+    }
+    assert selected_matches == {
+        ("c1", "B-high"),
+        ("c2", "B-1"),
+        ("c3", "B-1"),
+        ("c4", None),
+    }
+
+
+def test_assign_ids_without_minting_keeps_unmatched_null_and_allows_shared_base_ids(
+    spark, tmp_path
+):
+    candidates = spark.createDataFrame(
+        [("A", "c1"), ("B", "c2"), ("C", "c3")], "name string, id string"
+    )
+    selected_matches = spark.createDataFrame(
+        [("c1", "B-1"), ("c2", "B-1"), ("c3", None)],
+        "id string, base_id string",
+    )
+    run = str(tmp_path / "run")
+    final = assign_ids(
+        candidates, selected_matches, "acme", "place", run, mint_new_ids=False
+    )
+    rows = {r["name"]: r for r in final.collect()}
+    assert set(rows) == {"A", "B", "C"}
+    assert rows["A"]["id"] == "B-1"
+    assert rows["B"]["id"] == "B-1"
+    assert rows["C"]["id"] is None
+    assert {r["provider"] for r in rows.values()} == {"acme"}
+    id_map = sorted(
+        tuple(r) for r in spark.read.parquet(f"{run}/idMap/type=place").collect()
+    )
+    assert id_map == [("c1", "B-1"), ("c2", "B-1"), ("c3", None)]

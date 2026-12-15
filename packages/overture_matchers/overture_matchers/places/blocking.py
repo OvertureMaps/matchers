@@ -73,38 +73,51 @@ def get_spatial_blocking_pairs(
     carried_columns: list[str],
     radius_meters: float,
     num_partitions: int,
+    right_records: DataFrame | None = None,
 ) -> DataFrame:
-    """Get pairs of records closer than ``radius_meters``, ordered by id.
+    """Get pairs of records closer than ``radius_meters``.
+
+    When ``right_records`` is omitted, self-joins ``records`` and keeps pairs
+    ordered by ``id < base_id``. When ``right_records`` is given, spatial-joins
+    ``records`` on the left against ``right_records`` on the right without an
+    ID-order filter.
 
     Keep the distance test as ``ST_DistanceSphere(a, b) < radius``. Otherwise
     Sedona plans a cartesian product instead of a distance join. The session
     needs ``SPATIAL_JOIN_CONF``.
 
     Args:
-        records: Records with ``id``, ``provider``, ``longitude``, ``latitude``
-            and ``carried_columns``.
+        records: Left-side records with ``id``, ``provider``, ``longitude``,
+            ``latitude`` and ``carried_columns``.
         carried_columns: Columns to carry to both sides of each pair.
         radius_meters: Radius in meters.
         num_partitions: Partitions of the records going into the join.
+        right_records: Optional right-side records for candidate-to-baseline
+            linkage.
 
     Returns:
         DataFrame with ``id``, ``provider``, ``base_id``, ``base_provider``,
         ``geo_distance``, and each carried column on the left and as
         ``base_<name>`` on the right.
     """
-    points = records.select(
+    selected_columns = [
         *RECORD_KEY,
         F.expr("ST_Point(longitude, latitude)").alias("geometry"),
         *carried_columns,
-    ).repartition(num_partitions)
+    ]
+    left_points = records.select(*selected_columns).repartition(num_partitions)
     distance = F.expr("ST_DistanceSphere(s.geometry, t.geometry)")
-    return (
-        points.alias("s")
-        .join(
-            points.alias("t"),
-            (distance < radius_meters) & (F.col("s.id") < F.col("t.id")),
-            "inner",
+    if right_records is None:
+        right_points = left_points
+        join_condition = (distance < radius_meters) & (F.col("s.id") < F.col("t.id"))
+    else:
+        right_points = right_records.select(*selected_columns).repartition(
+            num_partitions
         )
+        join_condition = distance < radius_meters
+    return (
+        left_points.alias("s")
+        .join(right_points.alias("t"), join_condition, "inner")
         .select(
             F.col("s.id").alias("id"),
             F.col("s.provider").alias("provider"),
@@ -161,6 +174,7 @@ def get_blocking_pairs(
     model: PlacesModel,
     compute_name_idf: Callable[[Column], Column],
     score_pairs: Callable[[list[Column]], Column],
+    linkage: bool = False,
 ) -> DataFrame:
     """Get candidate pairs that pass blocking, with columns from both sides.
 
@@ -170,22 +184,26 @@ def get_blocking_pairs(
         model: Blocking model configuration.
         compute_name_idf: Function mapping name tokens to IDF weights.
         score_pairs: Function that scores each pair from its feature columns.
+        linkage: When true, spatial-join ``candidates`` directly against
+            ``baseline`` instead of unioning them into a self-join.
 
     Returns:
         DataFrame with ``base_``-prefixed columns for the right side followed
         by the same columns for the left side (``id``, ``provider``,
-        ``record_type``, and ``PAIR_COLUMNS``), where ``id < base_id``.
-        Checkpoint the result so blocking runs once.
+        ``record_type``, and ``PAIR_COLUMNS``). Checkpoint the result so
+        blocking runs once.
     """
     spark = candidates.sparkSession
     shuffle_partitions = int(spark.conf.get(SHUFFLE_PARTITIONS_CONF))
+    num_spatial_partitions = (
+        spark.sparkContext.defaultParallelism * SPATIAL_PARTITIONS_PER_CORE
+    )
     record_columns = [*RECORD_KEY, *PAIR_COLUMNS]
-    unioned = (
-        candidates.select(*record_columns)
-        .withColumn("record_type", F.lit(CANDIDATE))
-        .unionByName(
-            baseline.select(*record_columns).withColumn("record_type", F.lit(BASELINE))
-        )
+    candidates_typed = candidates.select(*record_columns).withColumn(
+        "record_type", F.lit(CANDIDATE)
+    )
+    baseline_typed = baseline.select(*record_columns).withColumn(
+        "record_type", F.lit(BASELINE)
     )
 
     feature_inputs = [
@@ -195,23 +213,50 @@ def get_blocking_pairs(
     ]
     needs_idf = features.NAME_IDF in feature_inputs
     carried_columns = list(dict.fromkeys(feature_inputs))
-    spatial_input = (
-        unioned.withColumn(
-            features.NAME_IDF, compute_name_idf(F.col("name_clean_tokens"))
+
+    if linkage:
+        left_input = (
+            candidates_typed.withColumn(
+                features.NAME_IDF, compute_name_idf(F.col("name_clean_tokens"))
+            )
+            if needs_idf
+            else candidates_typed
         )
-        if needs_idf
-        else unioned
-    )
-    spatial_pairs = get_spatial_blocking_pairs(
-        spatial_input,
-        carried_columns,
-        model.blocking_radius_meters,
-        spark.sparkContext.defaultParallelism * SPATIAL_PARTITIONS_PER_CORE,
-    )
+        right_input = (
+            baseline_typed.withColumn(
+                features.NAME_IDF, compute_name_idf(F.col("name_clean_tokens"))
+            )
+            if needs_idf
+            else baseline_typed
+        )
+        spatial_pairs = get_spatial_blocking_pairs(
+            left_input,
+            carried_columns,
+            model.blocking_radius_meters,
+            num_spatial_partitions,
+            right_records=right_input,
+        )
+        left, right = candidates_typed.alias("left"), baseline_typed.alias("right")
+    else:
+        unioned = candidates_typed.unionByName(baseline_typed)
+        spatial_input = (
+            unioned.withColumn(
+                features.NAME_IDF, compute_name_idf(F.col("name_clean_tokens"))
+            )
+            if needs_idf
+            else unioned
+        )
+        spatial_pairs = get_spatial_blocking_pairs(
+            spatial_input,
+            carried_columns,
+            model.blocking_radius_meters,
+            num_spatial_partitions,
+        )
+        left, right = unioned.alias("left"), unioned.alias("right")
+
     surviving_keys = prune_blocking_pairs(spatial_pairs, model, score_pairs)
 
     output_columns = [*RECORD_KEY, "record_type", *PAIR_COLUMNS]
-    left, right = unioned.alias("left"), unioned.alias("right")
     joined = (
         surviving_keys.alias("pairs")
         .join(

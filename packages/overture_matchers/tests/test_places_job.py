@@ -126,6 +126,7 @@ def test_run_chains_stage_outputs_and_skips_on_rerun(
         output_path=None,
         embeddings_cache_table=None,
         output_debug=True,
+        linkage=False,
     ) -> MatchingOutput:
         calls["matching"] = (
             prepared.candidates.count(),
@@ -133,13 +134,14 @@ def test_run_chains_stage_outputs_and_skips_on_rerun(
             model_jar,
             output_path,
             output_debug,
+            linkage,
         )
         return MatchingOutput(spark.range(5))
 
     def assign_ids(
-        raw, prepared, matched, provider, output_path=None
+        raw, prepared, matched, provider, output_path=None, linkage=False
     ) -> AssignIdsOutput:
-        calls["assign_ids"] = (matched.matches.count(), provider, output_path)
+        calls["assign_ids"] = (matched.matches.count(), provider, output_path, linkage)
         return AssignIdsOutput(spark.range(6), spark.range(7))
 
     def metrics(
@@ -165,8 +167,8 @@ def test_run_chains_stage_outputs_and_skips_on_rerun(
     run = params["outputPath"]
     assert calls == {
         "setup": (2, False, 14),
-        "matching": (3, 4, config.model_jar, run, False),
-        "assign_ids": (5, config.provider, run),
+        "matching": (3, 4, config.model_jar, run, False, False),
+        "assign_ids": (5, config.provider, run, False),
         "metrics": (6, 7, ("shared", "loaded")),
     }
     calls.clear()
@@ -294,3 +296,101 @@ def test_assign_ids_and_metrics_stages(spark, tmp_path):
 def test_get_jar_file_name_decodes_uris_but_not_plain_paths():
     assert job.get_jar_file_name("s3a://b/dir/places%20model.jar") == "places model.jar"
     assert job.get_jar_file_name("/tmp/places%20model.jar") == "places%20model.jar"
+
+
+def test_run_linkage_mode_end_to_end(
+    spark, tmp_path, jar, monkeypatch, restore_job_conf
+):
+    import shutil
+    import zipfile
+
+    import numpy as np
+    from conftest import train_xgboost_booster
+    from pyspark.sql import functions as F
+    from test_places_blocking import build_place_record, build_places_dataframe
+
+    from overture_matchers.places import model
+
+    rng = np.random.default_rng(0)
+    feature_matrix = rng.random((200, 1))
+    scoring_booster = train_xgboost_booster(
+        feature_matrix, (feature_matrix[:, 0] > 0.5).astype(int)
+    )
+    linkage_jar = tmp_path / "linkage-model.jar"
+    shutil.copy(jar, linkage_jar)
+    with zipfile.ZipFile(linkage_jar, "a") as jar_file:
+        jar_file.writestr(
+            "places_matcher_model/metadata/config",
+            json.dumps(
+                {
+                    "feature_order": ["name_similarity"],
+                    "prediction_threshold": 0.5,
+                }
+            ),
+        )
+        jar_file.writestr(model.SCORING_BOOSTER_RESOURCE, scoring_booster)
+
+    candidates = build_places_dataframe(
+        spark,
+        [
+            build_place_record("c1", "blue cafe", 0.0, 0.0),
+            build_place_record("c2", "blue cafe", 0.0, 0.0001),  # also matches b1
+            build_place_record("c3", "lonely spot", 0.0, 1.0),  # unmatched
+        ],
+    )
+    baseline = build_places_dataframe(
+        spark,
+        [
+            build_place_record("b1", "blue cafe", 0.0, 0.0002),
+        ],
+    )
+    cand_path = str(tmp_path / "candidates")
+    base_path = str(tmp_path / "baseline")
+    candidates.write.parquet(cand_path)
+    baseline.write.parquet(base_path)
+
+    def fake_setup(
+        raw,
+        provider,
+        baseline_provider=None,
+        match_history=True,
+        blocking_resolution=16,
+    ) -> SetupOutput:
+        return SetupOutput(
+            raw.candidates.withColumn("base_ids", F.lit(None).cast("array<string>")),
+            raw.baseline.withColumn("active", F.lit(1)),
+        )
+
+    def fail_clustering(_edges):
+        raise AssertionError("GraphFrames should not run in linkage mode")
+
+    monkeypatch.setattr(job, "setup", fake_setup)
+    monkeypatch.setattr(
+        "overture_matchers.places.matches.compute_connected_components",
+        fail_clustering,
+    )
+
+    run_path = str(tmp_path / "run")
+    config = job.RunConfig.from_params(
+        {
+            "outputPath": run_path,
+            "input": {"place": [cand_path]},
+            "baseline": {"place": [base_path]},
+            "provider": "acme",
+            "modelJar": str(linkage_jar),
+            "mode": "linkage",
+        }
+    )
+    job.run(spark, config)
+
+    final_rows = sorted(
+        (r["name"], r["id"])
+        for r in spark.read.parquet(f"{run_path}/final/type=place").collect()
+    )
+    assert final_rows == [
+        ("blue cafe", "b1"),
+        ("blue cafe", "b1"),
+        ("lonely spot", None),
+    ]
+    assert spark.read.parquet(f"{run_path}/fallout/type=place").count() == 0
+    assert spark.read.parquet(f"{run_path}/metrics/type=place").count() > 0

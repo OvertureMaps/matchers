@@ -35,10 +35,15 @@ _PARAM_FIELDS = {
     "modelJar": "model_jar",
     "modelTestsJar": "model_tests_jar",
     "blockingResolution": "blocking_resolution",
+    "mode": "mode",
 }
 _REQUIRED = ("output_path", "input", "baseline", "provider")
 _BOOLS = ("match_history", "output_debug")
 _PATH_MAPS = ("input", "baseline")
+
+CONFLATION_MODE = "conflation"
+LINKAGE_MODE = "linkage"
+VALID_MODES = (CONFLATION_MODE, LINKAGE_MODE)
 
 LIBPOSTAL_DATA_DIR_CONF = "spark.sedona.libpostal.dataDir"
 _SEDONA_PARSE_ADDRESS_CLASS = "org.apache.spark.sql.sedona_sql.expressions.ParseAddress"
@@ -62,6 +67,14 @@ def _parse_blocking_resolution(value: Any) -> int:
     raise ValueError(
         f"blockingResolution must be an integer from 1 to 23, got {value!r}"
     )
+
+
+def _parse_mode(value: Any) -> str:
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in VALID_MODES:
+            return normalized
+    raise ValueError(f"mode must be one of {VALID_MODES}, got {value!r}")
 
 
 def _sedona_version(spark: SparkSession) -> str | None:
@@ -124,6 +137,7 @@ class RunConfig:
             dataset. Only places metrics read it.
         blocking_resolution: Quadkey zoom (1 to 23) for ``blocking_keys`` and
             ``signature`` in places setup. Places defaults to 16 when unset.
+        mode: Matching mode, ``"conflation"`` (default) or ``"linkage"``.
     """
 
     output_path: str
@@ -139,6 +153,7 @@ class RunConfig:
     model_jar: str | None = None
     model_tests_jar: str | None = None
     blocking_resolution: int | None = None
+    mode: str = CONFLATION_MODE
 
     @classmethod
     def from_params(cls, params: dict[str, Any]) -> RunConfig:
@@ -165,6 +180,8 @@ class RunConfig:
             values["blocking_resolution"] = _parse_blocking_resolution(
                 values["blocking_resolution"]
             )
+        if "mode" in values:
+            values["mode"] = _parse_mode(values["mode"])
         for field in _PATH_MAPS:
             values[field] = _parse_path_map(field, values[field])
         return cls(**values)

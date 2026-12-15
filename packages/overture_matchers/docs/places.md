@@ -37,6 +37,8 @@ The job sets `spark.sql.shuffle.partitions` to 1,920 when the session leaves it 
 
 `final` holds the records with their IDs, and `fallout` lists the other candidates in each cluster. Each one points to the selected candidate it duplicates. `idMap` maps each selected candidate's `id` to the ID it was assigned. The stage fails if a candidate `id` is null or repeats.
 
+In `linkage` mode, `matching` pairs candidates only against the baseline and skips connected-components clustering. `assign_ids` picks each candidate's highest-scoring `base_id` (breaking ties by ascending `base_id`), leaves unmatched candidates with a null `id`, and writes an empty `fallout` table. Every input candidate produces one output row.
+
 ## Optional metrics inputs
 
 The `metrics` stage also reads these inputs when a run has them. When one is missing or fails to load, the stage logs a warning and skips the metrics that need it. The stage reads the model jars only when the run has `scores/`.
