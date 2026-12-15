@@ -1,0 +1,40 @@
+name: Test Crosswalk training
+
+on:
+  pull_request:
+    paths:
+      - training/crosswalk_engine/**
+      - packages/crosswalk_engine/crosswalk_engine/_model/**
+      - .github/workflows/test_crosswalk_training.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  training:
+    name: Check Crosswalk training
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: training/crosswalk_engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: training/crosswalk_engine/.python-version
+      - name: Check the training archive client offline
+        run: python -m unittest -v test_snapshot
+
+      # Only a manual run needs the public training archive and ML dependencies.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: github.event_name == 'workflow_dispatch'
+      - name: Reproduce the bundled booster and calibration
+        if: github.event_name == 'workflow_dispatch'
+        run: uv run --locked python check.py

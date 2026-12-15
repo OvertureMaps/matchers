@@ -1,0 +1,21 @@
+{
+  "model_version": "2adb6e1650cc",
+  "files": {
+    "auto.parquet": {
+      "bytes": 5163621,
+      "sha256": "7f756b757e1ef47ad259ed9fe03b8ac85d8726029910f021df9428d7f5cbd226"
+    },
+    "auto_inputs.parquet": {
+      "bytes": 7060958,
+      "sha256": "0bfb447e9128739e3ddb17a878797894282ea280fe7bd98c0533dc4b96f43a87"
+    },
+    "human.parquet": {
+      "bytes": 943795,
+      "sha256": "2ef8c5179fcbeb4be189bd46a58ec977d41a8cea80c676457994fbd37faf9832"
+    },
+    "human_inputs.parquet": {
+      "bytes": 3797525,
+      "sha256": "08820493df8a0e5c8a4280a40b365c740e07f59a67ee283eea9cc646e442d0cd"
+    }
+  }
+}
