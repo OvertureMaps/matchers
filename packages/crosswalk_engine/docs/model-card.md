@@ -37,6 +37,9 @@ reproduces the 881-pair tile evaluation above.
 
 ## Limits
 
+- One person labelled all 5,110 human pairs, so the labels carry one
+  reviewer's reading of ambiguous cases. The [labeling rules](https://github.com/brad-richardson/crosswalk/blob/3c33f0747521dd337dff75a28a2555e87891733b/docs/MATCHING_MERGING_RULES.md#labeling-contract)
+  record how those were decided.
 - North America contributes 561 of 881 test pairs. The model misses eight
   of 15 true matches in South America. Performance varies by region.
 - Seven of 15 stacked-road negatives reach the probability cutoff. Preserve

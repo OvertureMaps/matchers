@@ -350,6 +350,8 @@ Other modules are added as code arrives, named for what they do.
 
 The repo follows overture-core's `packages/` layout, starting with one package. Each theme is a subpackage holding its job and its theme-only steps. Modules shared across themes, such as clustering, ID minting and the shared normalization, sit at the top level and never import a theme package. Blocking stays in `places/` for now: the current blocking is theme-specific, and the port doesn't change it. Shared code moves into a second package only when something outside `overture_matchers` needs it (see Open items).
 
+The road matching engine for transportation, `packages/crosswalk_engine`, is that case. It is a library, not a job: it scores road-line and segment pairs and picks GERS links with intervals. Its callers are outside this repo: tf-data-platform's transportation DAGs, through `MatchLayerToNetworkV2`, which today carries an earlier copy of the engine (`linestring_matcher.py`, `matcher/ml_features.py`) that moving onto the package removes, and the crosswalk project. It never imports `overture_matchers` and depends only on numpy, shapely and the scoring libraries, with XGBoost and Spark as extras, so its callers don't install `overture-core` or `overture-spark` to use it.
+
 Theme-specific dependencies go in per-theme extras (e.g. `overture-matchers[places]` pulls in `xgboost` and `rapidfuzz`), so each DAG only installs what its job runs. `io.py` builds on overture-core's `hadoop_fs` helpers; anything missing there (`exists`, a write helper) gets added upstream.
 
 Each package is versioned from its own `<package>-v<version>` tags through python-semantic-release and setuptools_scm, and published to public PyPI by trusted publishing, as in overture-core.
@@ -422,7 +424,8 @@ Each theme cuts over to Python as a whole, once all its stages pass parity. Over
 
 ## Open items
 
-- When shared code moves into its own package, and that package's name.
+- When code shared across themes moves into its own package, and that package's name.
+- The road matching engine's distribution and import names, before its first release.
 - Training and features, after the migration: where the single copy of the feature code lives, and how a model and the feature code it was trained on are kept in step. One option is for tf-places-matcher-model to import `places/features.py` from this repo. The other is for this repo to import the training repo's feature code as an optional dependency, which needs CodeArtifact access in CI and faster feature code in the training repo. Today `FeatureParityTest.scala` recomputes the model jar's `test_dataset.parquet` features in the matcher's CI.
 - Not yet measured: divisions and addresses prod volumes, the 3PPP/signals pipeline.
 - Parity acceptance: what each stage's comparison checks and what difference is acceptable before a theme cuts over.

@@ -84,7 +84,7 @@ def get_expected_half_width(road_class: str | None) -> float:
     if not isinstance(road_class, str):
         return DEFAULT_EXPECTED_HALF_WIDTH_M
     return EXPECTED_HALF_WIDTH_BY_CLASS_M.get(
-        road_class.lower(), DEFAULT_EXPECTED_HALF_WIDTH_M
+        road_class.lower().strip(), DEFAULT_EXPECTED_HALF_WIDTH_M
     )
 
 

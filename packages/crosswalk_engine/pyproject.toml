@@ -98,6 +98,8 @@ testpaths = ["tests"]
 markers = ["spark: needs pyspark, apache-sedona and a JDK"]
 
 [tool.coverage.run]
+# Functions compiled with numba run as machine code that coverage can't trace, so
+# kernels.py and alignment.py report low coverage although the tests run them.
 branch = true
 source = ["crosswalk_engine"]
 

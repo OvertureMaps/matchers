@@ -34,6 +34,13 @@ respective projected line in its stored order. Interpolate in that projection.
 `is_reversed` indicates opposite directions. A fraction measured in metres can
 locate a different point on a line measured in degrees.
 
+Each pair has one interval on each line, trimmed at the ends to where the lines
+stay close and parallel. Where the lines separate in the middle and rejoin, as
+in a gentle bulge, the interval spans the separation, and the shape features
+(Hausdorff distance, lateral offset) measure it for the score. Where a detour
+makes one line much longer, the interval ends where the detour starts, and the
+stretch after it is not reported.
+
 The [link picker](../crosswalk_engine/links.py) needs the geometries and all
 candidate rows, including low scores. Pass through classes, subtype and
 direction columns when present. Use `forward` and `backward` relative to

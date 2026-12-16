@@ -46,6 +46,17 @@ def test_parallel_street():
     )
 
 
+def test_classes_are_read_the_same_for_width_and_similarity():
+    """Case and surrounding spaces change neither the expected width nor the tier."""
+    target = Roads([LineString([(0, 2), (100, 2)])], [None], ["motorway"])
+    clean = _row(Roads([STREET], [None], ["motorway"]), target)
+    padded = _row(Roads([STREET], [None], [" Motorway "]), target)
+    assert padded == pytest.approx(clean, nan_ok=True)
+    assert clean["offset_over_expected_halfwidth"] == pytest.approx(
+        2.0 / 14.0, abs=1e-5
+    )
+
+
 def test_names_can_be_strings_or_structs():
     target = Roads([STREET], ["Main St"])
     plain = _row(Roads([STREET], ["Main Street"]), target)
@@ -205,3 +216,36 @@ def test_common_names_in_every_shape(common):
 def test_unreadable_common_names_are_refused(entry):
     with pytest.raises(ValueError, match="names.common"):
         extract_name_variants({"primary": "Main Street", "common": [entry]})
+
+
+def _bulge(height: float) -> LineString:
+    """A 1 km road 1 m off the reference that swings out ``height`` metres in the middle."""
+    xs = np.linspace(0.0, 1000.0, 201)
+    ys = np.where(
+        (xs > 350) & (xs < 650), height * np.sin(np.pi * (xs - 350) / 300), 0.0
+    )
+    return LineString(np.c_[xs, ys + 1.0])
+
+
+def test_a_gentle_bulge_stays_inside_the_interval_and_the_shape_features_see_it():
+    """Only the ends are trimmed: lines that separate in the middle and rejoin keep one
+    full interval, and the Hausdorff and offset features measure the separation."""
+    result = compute_features(
+        Roads([LineString([(0, 0), (1000, 0)])]), Roads([_bulge(40.0)])
+    )
+    alignment = result.alignments[0]
+    assert alignment.overture_start_frac == pytest.approx(0.0, abs=0.01)
+    assert alignment.overture_end_frac == pytest.approx(1.0, abs=0.01)
+    row = dict(zip(FEATURE_NAMES, result.matrix[0], strict=True))
+    assert row["hausdorff_distance_m"] == pytest.approx(41.0, abs=1.0)
+    assert row["lateral_offset_p95_m"] > 35.0
+
+
+def test_a_detour_ends_the_interval_where_it_starts():
+    """A detour that makes the road much longer ends its one interval at the detour; the
+    stretch after it is not reported."""
+    reference = LineString([(0, 0), (400, 0)])
+    detour = LineString([(0, 1), (150, 1), (170, 60), (230, 60), (250, 1), (400, 1)])
+    alignment = compute_features(Roads([reference]), Roads([detour])).alignments[0]
+    assert alignment.overture_start_frac == pytest.approx(0.0, abs=0.01)
+    assert 0.35 < alignment.overture_end_frac < 0.4  # the detour starts at 150 m

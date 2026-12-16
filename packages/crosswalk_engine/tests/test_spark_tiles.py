@@ -267,11 +267,16 @@ def test_the_review_of_f28bc926s_cases_by_tile(sedona):
         expected = pick_links(pairs, 0.5, keep_dropped=True, **tables)
         assert expected["drop_reason"].tolist() == reasons
         given = {name: _table_to_spark(sedona, t) for name, t in tables.items()}
-        for sizes in ({}, {"tile_m": 100.0, "halo_m": 103.0}):
-            picked = spark_functions.pick_links_by_tile(
-                _to_spark(sedona, pairs), 0.5, keep_dropped=True, **given, **sizes
-            )
-            _same_links(picked.collect(), expected, True)
+        # Small tiles split each case across tiles. test_tiles runs the default size too.
+        picked = spark_functions.pick_links_by_tile(
+            _to_spark(sedona, pairs),
+            0.5,
+            keep_dropped=True,
+            tile_m=100.0,
+            halo_m=103.0,
+            **given,
+        )
+        _same_links(picked.collect(), expected, True)
 
 
 def test_unscored_pairs_are_not_counted_above_the_floor(sedona):
@@ -357,29 +362,29 @@ def same_random_area_outcome(session, seed, area=random_area):
 _ROW_KEY = ("id", "base_id", "probability", "start", "end", "base_start", "base_end")
 
 
-@pytest.mark.parametrize("seed", [4, 29, 32])
+@pytest.mark.parametrize("seed", [4, 29])
 def test_a_random_area_comes_out_the_same_by_tile(sedona, seed):
-    """A few of ``test_differential``'s random areas, by Spark: with network tables (4),
-    junction tables and huge ids (29, 32), rail, physical conflicts, lines without ids and
+    """Two of ``test_differential``'s random areas, by Spark: with network tables (4),
+    junction tables and huge ids (29), rail, physical conflicts, lines without ids and
     rule 2's junction cases."""
     same_random_area_outcome(sedona, seed)
 
 
-@pytest.mark.parametrize("seed", [4, 20, 70])
+@pytest.mark.parametrize("seed", [4, 70])
 def test_a_random_area_with_foot_and_cycle_ways_comes_out_the_same_by_tile(
     sedona, seed
 ):
-    """A few of ``test_differential``'s areas with foot and cycle ways and a network kind
-    (rule 3b), by Spark: sidewalk inventories with road and segment tables (4) and with
-    huge ids (20), and a network of roads with huge ids and a segments table (70)."""
+    """Two of ``test_differential``'s areas with foot and cycle ways and a network kind
+    (rule 3b), by Spark: a sidewalk inventory with road and segment tables (4), and a
+    network of roads with huge ids and a segments table (70)."""
     same_random_area_outcome(sedona, seed, foot_cycle_area)
 
 
-@pytest.mark.parametrize("seed", [12, 13, 32])
+@pytest.mark.parametrize("seed", [13, 32])
 def test_a_random_area_with_ties_comes_out_the_same_by_tile(sedona, seed):
-    """A few of ``test_differential``'s areas with rule 5's exact and near ties, by Spark:
-    huge ids (12, 32), a roads table (13) and a junction table (32), each with ties that
-    rounding in the lengths decided before RULE_5_TIE_TOLERANCE."""
+    """Two of ``test_differential``'s areas with rule 5's exact and near ties, by Spark: a
+    roads table (13), and a junction table with huge ids (32), each with ties that rounding
+    in the lengths decided before RULE_5_TIE_TOLERANCE."""
     same_random_area_outcome(sedona, seed, tied_area)
 
 

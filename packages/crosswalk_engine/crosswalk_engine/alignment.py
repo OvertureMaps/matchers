@@ -270,6 +270,10 @@ def _find_agreeing_stretch(
 ) -> tuple[float, float, bool]:
     """Trim both ends of an overlap to where the lines stay close and parallel.
 
+    Only the ends are trimmed: the stretch runs from the first agreeing sample to the
+    last, so samples between them that disagree (the lines separate and rejoin) stay
+    inside it. The pair's shape features measure that separation instead.
+
     Returns:
         Start and end fractions along the reference, and whether any part of it agrees.
         The fractions are unchanged when none does.
