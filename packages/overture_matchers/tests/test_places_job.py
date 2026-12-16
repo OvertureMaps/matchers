@@ -298,25 +298,30 @@ def test_get_jar_file_name_decodes_uris_but_not_plain_paths():
     assert job.get_jar_file_name("/tmp/places%20model.jar") == "places%20model.jar"
 
 
-def test_run_linkage_mode_skips_metrics(spark, params, monkeypatch, restore_job_conf):
-    seen = {}
+def test_run_linkage_mode_runs_match_by_linkage_and_stops(
+    spark, params, monkeypatch, restore_job_conf
+):
+    ran = []
 
     def setup(raw, provider, **_kwargs) -> SetupOutput:
+        ran.append("setup")
         return SetupOutput(spark.range(1), spark.range(1))
 
-    def matching(prepared, model_jar, **kwargs) -> MatchingOutput:
-        seen["matching_linkage"] = kwargs["linkage"]
+    def match_by_linkage(prepared, model_jar, **_kwargs) -> MatchingOutput:
+        ran.append("match_by_linkage")
         return MatchingOutput(spark.range(1))
 
-    def assign_ids(raw, prepared, matched, provider, **kwargs) -> AssignIdsOutput:
-        seen["assign_linkage"] = kwargs["linkage"]
-        return AssignIdsOutput(spark.range(1), spark.range(0))
+    def matching(*_args, **_kwargs) -> MatchingOutput:
+        raise AssertionError("conflation matching should not run in linkage mode")
+
+    def assign_ids(*_args, **_kwargs) -> AssignIdsOutput:
+        raise AssertionError("assign_ids should not run in linkage mode")
 
     def metrics(*_args, **_kwargs) -> MetricsOutput:
         raise AssertionError("metrics should not run in linkage mode")
 
-    for fake in (setup, matching, assign_ids, metrics):
+    for fake in (setup, match_by_linkage, matching, assign_ids, metrics):
         monkeypatch.setattr(job, fake.__name__, fake)
 
     job.run(spark, job.RunConfig.from_params(params | {"mode": "linkage"}))
-    assert seen == {"matching_linkage": True, "assign_linkage": True}
+    assert ran == ["setup", "match_by_linkage"]

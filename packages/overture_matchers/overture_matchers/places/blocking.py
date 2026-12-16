@@ -79,8 +79,10 @@ def get_spatial_blocking_pairs(
 
     When ``right_records`` is omitted, self-joins ``records`` and keeps pairs
     ordered by ``id < base_id``. When ``right_records`` is given, spatial-joins
-    ``records`` on the left against ``right_records`` on the right without an
-    ID-order filter.
+    ``records`` on the left against ``right_records`` on the right in role order
+    (without an ``id < base_id`` filter). Because greedy fuzzy token features
+    depend on input order, a pair oriented in role order can score differently
+    from the same pair oriented by ID.
 
     Keep the distance test as ``ST_DistanceSphere(a, b) < radius``. Otherwise
     Sedona plans a cartesian product instead of a distance join. The session
@@ -168,42 +170,23 @@ def prune_blocking_pairs(
     return surviving_keys
 
 
-def get_blocking_pairs(
-    candidates: DataFrame,
-    baseline: DataFrame,
+def _tag_blocking_records(records: DataFrame, record_type: str) -> DataFrame:
+    return records.select(*RECORD_KEY, *PAIR_COLUMNS).withColumn(
+        "record_type", F.lit(record_type)
+    )
+
+
+def _block_pairs(
+    left_records: DataFrame,
+    right_records: DataFrame | None,
     model: PlacesModel,
     compute_name_idf: Callable[[Column], Column],
     score_pairs: Callable[[list[Column]], Column],
-    linkage: bool = False,
 ) -> DataFrame:
-    """Get candidate pairs that pass blocking, with columns from both sides.
-
-    Args:
-        candidates: Candidates without history matches, from setup.
-        baseline: Baseline records, including inactive ones.
-        model: Blocking model configuration.
-        compute_name_idf: Function mapping name tokens to IDF weights.
-        score_pairs: Function that scores each pair from its feature columns.
-        linkage: When true, spatial-join ``candidates`` directly against
-            ``baseline`` instead of unioning them into a self-join.
-
-    Returns:
-        DataFrame with ``base_``-prefixed columns for the right side followed
-        by the same columns for the left side (``id``, ``provider``,
-        ``record_type``, and ``PAIR_COLUMNS``). Checkpoint the result so
-        blocking runs once.
-    """
-    spark = candidates.sparkSession
+    spark = left_records.sparkSession
     shuffle_partitions = int(spark.conf.get(SHUFFLE_PARTITIONS_CONF))
     num_spatial_partitions = (
         spark.sparkContext.defaultParallelism * SPATIAL_PARTITIONS_PER_CORE
-    )
-    record_columns = [*RECORD_KEY, *PAIR_COLUMNS]
-    candidates_typed = candidates.select(*record_columns).withColumn(
-        "record_type", F.lit(CANDIDATE)
-    )
-    baseline_typed = baseline.select(*record_columns).withColumn(
-        "record_type", F.lit(BASELINE)
     )
 
     feature_inputs = [
@@ -223,34 +206,27 @@ def get_blocking_pairs(
             else records
         )
 
-    if linkage:
-        left_records, right_records = candidates_typed, baseline_typed
-        right_spatial_input = add_name_idf(baseline_typed)
-    else:
-        left_records = right_records = candidates_typed.unionByName(baseline_typed)
-        right_spatial_input = None
-
     spatial_pairs = get_spatial_blocking_pairs(
         add_name_idf(left_records),
         carried_columns,
         model.blocking_radius_meters,
         num_spatial_partitions,
-        right_records=right_spatial_input,
+        right_records=None if right_records is None else add_name_idf(right_records),
     )
-    left, right = left_records.alias("left"), right_records.alias("right")
 
     surviving_keys = prune_blocking_pairs(spatial_pairs, model, score_pairs)
 
     output_columns = [*RECORD_KEY, "record_type", *PAIR_COLUMNS]
+    right_side = left_records if right_records is None else right_records
     joined = (
         surviving_keys.alias("pairs")
         .join(
-            left,
+            left_records.alias("left"),
             (F.col("left.id") == F.col("pairs.id"))
             & F.col("left.provider").eqNullSafe(F.col("pairs.provider")),
         )
         .join(
-            right,
+            right_side.alias("right"),
             (F.col("right.id") == F.col("pairs.base_id"))
             & F.col("right.provider").eqNullSafe(F.col("pairs.base_provider")),
         )
@@ -263,3 +239,57 @@ def get_blocking_pairs(
         )
     )
     return repartition_by_pair_key(joined, shuffle_partitions)
+
+
+def get_blocking_pairs(
+    candidates: DataFrame,
+    baseline: DataFrame,
+    model: PlacesModel,
+    compute_name_idf: Callable[[Column], Column],
+    score_pairs: Callable[[list[Column]], Column],
+) -> DataFrame:
+    """Get conflation pairs that pass blocking, with columns from both sides.
+
+    Unions ``candidates`` and ``baseline`` and self-joins on ``id < base_id``.
+
+    Args:
+        candidates: Candidates without history matches, from setup.
+        baseline: Baseline records, including inactive ones.
+        model: Blocking model configuration.
+        compute_name_idf: Function mapping name tokens to IDF weights.
+        score_pairs: Function that scores each pair from its feature columns.
+
+    Returns:
+        DataFrame with ``base_``-prefixed columns for the right side followed
+        by the same columns for the left side (``id``, ``provider``,
+        ``record_type``, and ``PAIR_COLUMNS``). Checkpoint the result so
+        blocking runs once.
+    """
+    unioned = _tag_blocking_records(candidates, CANDIDATE).unionByName(
+        _tag_blocking_records(baseline, BASELINE)
+    )
+    return _block_pairs(unioned, None, model, compute_name_idf, score_pairs)
+
+
+def get_linkage_blocking_pairs(
+    candidates: DataFrame,
+    baseline: DataFrame,
+    model: PlacesModel,
+    compute_name_idf: Callable[[Column], Column],
+    score_pairs: Callable[[list[Column]], Column],
+) -> DataFrame:
+    """Get candidate-to-baseline pairs that pass blocking for linkage mode.
+
+    Spatial-joins ``candidates`` on the left against ``baseline`` on the right
+    in role order (candidate as ``id``, baseline as ``base_id``), excluding
+    candidate-candidate and baseline-baseline pairs. Because greedy fuzzy token
+    features depend on input order, pairs can score differently here than under
+    conflation's ``id < base_id`` order.
+    """
+    return _block_pairs(
+        _tag_blocking_records(candidates, CANDIDATE),
+        _tag_blocking_records(baseline, BASELINE),
+        model,
+        compute_name_idf,
+        score_pairs,
+    )

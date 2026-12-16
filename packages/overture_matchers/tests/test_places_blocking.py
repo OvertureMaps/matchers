@@ -25,6 +25,7 @@ from overture_matchers.places.blocking import (
     PAIR_COLUMNS,
     SHUFFLE_PARTITIONS_CONF,
     get_blocking_pairs,
+    get_linkage_blocking_pairs,
     set_default_shuffle_partitions,
 )
 from overture_matchers.places.model import (
@@ -351,13 +352,13 @@ def test_get_blocking_pairs_keeps_close_similar_pairs_in_id_order(spark):
     }
 
 
-def test_get_blocking_pairs_in_linkage_mode_joins_candidates_to_baseline_only(spark):
+def test_get_linkage_blocking_pairs_joins_candidates_to_baseline_in_role_order(spark):
     candidates = build_places_dataframe(
         spark,
         [
-            build_place_record("c1", "blue cafe", 0.0, 0.0),
-            build_place_record("c2", "blue cafe", 0.0, 0.001),
-            build_place_record("c3", "blue cafe", 0.0, 1.0),
+            build_place_record("a0", "blue cafe", 0.0, 0.0),  # id < base_id
+            build_place_record("z1", "blue cafe", 0.0, 0.001),  # id > base_id
+            build_place_record("c3", "blue cafe", 0.0, 1.0),  # too far
         ],
     )
     baseline = build_places_dataframe(
@@ -367,21 +368,20 @@ def test_get_blocking_pairs_in_linkage_mode_joins_candidates_to_baseline_only(sp
             build_place_record("b2", "zzzzzz", 0.0, 0.0),
         ],
     )
-    out = get_blocking_pairs(
+    out = get_linkage_blocking_pairs(
         candidates,
         baseline,
         PlacesModel.from_config(CONFIG),
         compute_unit_idf,
         select_name_similarity_score,
-        linkage=True,
     )
     rows = out.collect()
     assert "DistanceJoin" in out._jdf.queryExecution().executedPlan().toString()
     assert {
         (row.id, row.base_id): (row.record_type, row.base_record_type) for row in rows
     } == {
-        ("c1", "b1"): ("candidate", "baseline"),
-        ("c2", "b1"): ("candidate", "baseline"),
+        ("a0", "b1"): ("candidate", "baseline"),
+        ("z1", "b1"): ("candidate", "baseline"),
     }
 
 

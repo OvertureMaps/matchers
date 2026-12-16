@@ -10,35 +10,34 @@ The job needs the `places` extra (`overture-matchers[places]`), which installs N
 
 ## Stages
 
-The stages run in order. Conflation runs metrics after assigning IDs; linkage ends at `assign_ids`. Later stages also read the outputs of earlier stages.
+The stages run in order. Conflation runs `setup`, `matching`, `assign_ids`, and `metrics`. Linkage runs `setup` and `match_by_linkage`, then stops at `matches/`. Later stages also read the outputs of earlier stages.
 
 ```mermaid
 %%{init: {"theme": "dark", "flowchart": {"padding": 14}, "themeVariables": {"fontSize": "14px", "fontFamily": "Montserrat, Arial, sans-serif", "mainBkg": "#001A39", "nodeBorder": "#0EC1BD", "lineColor": "#4051CC", "primaryTextColor": "#FFFFFF", "edgeLabelBackground": "#001A39"}}}%%
 flowchart LR
     classDef default rx:8,ry:8,stroke-width:0.75px
     I[input and baseline] --> S[setup]
-    S -->|candidates, baseline| M[matching]
-    M -->|conflation: matches| A[assign_ids]
-    M -->|linkage: matches| L[assign_ids]
+    S -->|conflation: candidates, baseline| M[matching]
+    S -->|linkage: candidates, baseline| L[match_by_linkage]
+    M -->|matches| A[assign_ids]
     A -->|final, fallout| X[metrics]
 ```
 
 | Stage | Does | Outputs |
 | --- | --- | --- |
 | `setup` | Normalizes candidates and baseline, and attaches history matches when `matchHistory` is true. | `candidates`, `baseline` |
-| `matching` | Pairs candidates without history matches with the baseline, keeps the pairs the blocking model accepts, and scores them. Conflation also pairs candidates with each other and clusters the accepted pairs. Linkage skips clustering. | `blocking`, `scores`, `matches_validated` (when `outputDebug` is true), `matches` |
-| `assign_ids` | In conflation, selects the best match in each cluster and assigns GERS IDs. In linkage, selects the best baseline match for each candidate. | `final`, `fallout`, `idMap` |
-| `metrics` | Counts matches and churn in conflation. Skipped in linkage. | `metrics` (conflation only) |
+| `matching` | Conflation only. Pairs candidates without history matches with the baseline and with each other, keeps the pairs the blocking model accepts, scores them, and clusters the accepted pairs into matches and singletons. | `blocking`, `scores`, `matches_validated` (when `outputDebug` is true), `matches` |
+| `match_by_linkage` | Linkage only. Pairs candidates without history matches only against the baseline, scores them, and selects each candidate's single best `base_id` without clustering. | `blocking`, `scores`, `matches_validated` (when `outputDebug` is true), `matches` |
+| `assign_ids` | Conflation only. Selects the best match in each cluster and assigns GERS IDs. | `final`, `fallout`, `idMap` |
+| `metrics` | Conflation only. Counts matches and churn. | `metrics` |
 
-`blocking` holds one row per kept pair. Each pair is a baseline record and a candidate, or, in conflation, two candidates, within the model's radius of each other. Rows carry both records' ids, providers and record types, and the columns the later features read.
+`blocking` holds one row per kept pair. In conflation, pairs are ordered by `id < base_id` and include candidate–baseline, candidate–candidate, and baseline–baseline pairs within the model's radius. In linkage, pairs are always in role order (candidate as `id`, baseline as `base_id`). Because greedy fuzzy token features depend on input order, a pair can score differently between the two modes. Rows carry both records' ids, providers and record types, and the columns the later features read.
 
-`matches` holds one row per accepted pair, plus one `nomatch` row for each unpaired candidate. In conflation, `cluster_id` groups accepted pairs into connected components. In linkage, accepted pairs use the candidate's `id` as `cluster_id`. When `outputDebug` is true, `matching` also writes the accepted pairs to `matches_validated` before building `matches`.
+`matches` holds the match results. In conflation, it holds one row per accepted pair, grouped into connected components with `cluster_id`, plus one `nomatch` row for each unpaired candidate. In linkage, it holds one row per input candidate: the single best baseline match (preferring active baseline records, then highest `composite_score`, then ascending `base_id`) with the candidate's `id` as `cluster_id`, or a `nomatch` row with a null `base_id`. When `outputDebug` is true, matching also writes the accepted pairs to `matches_validated` before building `matches`.
 
 The job sets `spark.sql.shuffle.partitions` to 1,920 when the session leaves it unset. Sedona's distance join also needs the spatial join settings the job applies at startup.
 
-`final` holds the records with their IDs. In conflation, `fallout` lists the other candidates in each cluster. Each one points to the selected candidate it duplicates. `idMap` maps each selected candidate's `id` to the ID it was assigned. The stage fails if a candidate `id` is null or repeats.
-
-In `linkage` mode, `matching` pairs candidates only against the baseline and skips connected-components clustering. `assign_ids` picks each candidate's highest-scoring `base_id` (preferring active baseline records, then breaking ties by ascending `base_id`), leaves unmatched candidates with a null `id`, and writes an empty `fallout` table. The `metrics` stage is skipped, and every input candidate produces one output row.
+`final` holds the records with their IDs, and `fallout` lists the other candidates in each cluster. Each one points to the selected candidate it duplicates. `idMap` maps each selected candidate's `id` to the ID it was assigned. The stage fails if a candidate `id` is null or repeats.
 
 ## Optional metrics inputs
 

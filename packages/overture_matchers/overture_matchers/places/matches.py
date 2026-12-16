@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from overture_core.uuids_sql import generate_uuid4_sql
+from pyspark.sql import Window
 from pyspark.sql import functions as F
 
 from overture_matchers.clustering import (
@@ -18,6 +19,7 @@ from overture_matchers.clustering import (
     NO_MATCH,
     compute_connected_components,
 )
+from overture_matchers.places.selection import add_base_active
 from overture_matchers.prematch import BASELINE, CANDIDATE
 
 if TYPE_CHECKING:
@@ -162,17 +164,6 @@ def build_clustered_match_rows(
     return _build_match_rows(joined, F.col("components.component").cast("string"))
 
 
-def build_linkage_match_rows(accepted_pairs: DataFrame) -> DataFrame:
-    """Build one MATCH row per accepted pair without clustering.
-
-    Uses each pair's candidate ``id`` as ``cluster_id`` so downstream metrics
-    still group pairs per candidate without running GraphFrames.
-    """
-    return _build_match_rows(
-        accepted_pairs.alias("pairs"), F.col("pairs.id").cast("string")
-    )
-
-
 def build_no_match_rows(candidates: DataFrame, accepted_pairs: DataFrame) -> DataFrame:
     """Build one NO_MATCH row, in a new random cluster, per unpaired candidate.
 
@@ -218,25 +209,46 @@ def build_no_match_rows(candidates: DataFrame, accepted_pairs: DataFrame) -> Dat
     )
 
 
-def build_match_results(
-    accepted_pairs: DataFrame, candidates: DataFrame, linkage: bool = False
-) -> DataFrame:
-    """Build the ``matches`` output from accepted pairs and unpaired candidates.
+def build_match_results(accepted_pairs: DataFrame, candidates: DataFrame) -> DataFrame:
+    """Build the ``matches`` output from clustered pairs and unpaired candidates.
 
     Args:
         accepted_pairs: Accepted pairs, in the scored-pair columns.
         candidates: Every candidate, with ``id`` and ``provider``.
-        linkage: When true, skip GraphFrames connected components.
 
     Returns:
         NO_MATCH rows, then MATCH rows. Unpaired baseline records don't get a row.
     """
-    no_match_rows = build_no_match_rows(candidates, accepted_pairs)
-    if linkage:
-        return no_match_rows.unionByName(build_linkage_match_rows(accepted_pairs))
     edges = accepted_pairs.select(
         F.col("id").alias("src"), F.col("base_id").alias("dst")
     )
-    return no_match_rows.unionByName(
+    return build_no_match_rows(candidates, accepted_pairs).unionByName(
         build_clustered_match_rows(accepted_pairs, compute_connected_components(edges))
     )
+
+
+def build_linkage_match_results(
+    accepted_pairs: DataFrame, candidates: DataFrame, baseline: DataFrame
+) -> DataFrame:
+    """Build linkage ``matches``: one row per input candidate.
+
+    Matched candidates keep their single best baseline match (preferring active
+    baseline records, then highest ``composite_score``, then ascending
+    ``base_id``) without running GraphFrames. Unmatched candidates get a
+    ``nomatch`` row with a null ``base_id``.
+    """
+    match_rows = _build_match_rows(
+        accepted_pairs.alias("pairs"), F.col("pairs.id").cast("string")
+    )
+    ranking = Window.partitionBy("id").orderBy(
+        F.col("base_active").desc(),
+        F.col("composite_score").desc(),
+        F.col("base_id").asc_nulls_last(),
+    )
+    best_matches = (
+        add_base_active(match_rows, baseline)
+        .withColumn("_rank", F.row_number().over(ranking))
+        .where(F.col("_rank") == 1)
+        .select(*MATCH_RESULT_COLUMNS)
+    )
+    return build_no_match_rows(candidates, accepted_pairs).unionByName(best_matches)
