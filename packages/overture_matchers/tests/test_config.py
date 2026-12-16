@@ -7,7 +7,7 @@ import json
 import pytest
 
 from overture_matchers.core import io
-from overture_matchers.core.config import RunConfig
+from overture_matchers.core.config import MatchingMode, RunConfig
 
 PARAMS = {
     "outputPath": "/tmp/run",
@@ -27,8 +27,10 @@ def test_from_params_fills_defaults_and_parses_types():
     assert config.embeddings_cache_table is None
     assert config.model_jar is None
     assert config.blocking_resolution is None
-    assert config.mode == "conflation"
-    assert RunConfig.from_params(PARAMS | {"mode": "linkage"}).mode == "linkage"
+    assert config.mode is MatchingMode.CONFLATION
+    assert (
+        RunConfig.from_params(PARAMS | {"mode": "linkage"}).mode is MatchingMode.LINKAGE
+    )
     assert (
         RunConfig.from_params(PARAMS | {"outputDebug": "false"}).output_debug is False
     )

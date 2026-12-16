@@ -214,45 +214,30 @@ def get_blocking_pairs(
     needs_idf = features.NAME_IDF in feature_inputs
     carried_columns = list(dict.fromkeys(feature_inputs))
 
+    def add_name_idf(records: DataFrame) -> DataFrame:
+        return (
+            records.withColumn(
+                features.NAME_IDF, compute_name_idf(F.col("name_clean_tokens"))
+            )
+            if needs_idf
+            else records
+        )
+
     if linkage:
-        left_input = (
-            candidates_typed.withColumn(
-                features.NAME_IDF, compute_name_idf(F.col("name_clean_tokens"))
-            )
-            if needs_idf
-            else candidates_typed
-        )
-        right_input = (
-            baseline_typed.withColumn(
-                features.NAME_IDF, compute_name_idf(F.col("name_clean_tokens"))
-            )
-            if needs_idf
-            else baseline_typed
-        )
-        spatial_pairs = get_spatial_blocking_pairs(
-            left_input,
-            carried_columns,
-            model.blocking_radius_meters,
-            num_spatial_partitions,
-            right_records=right_input,
-        )
-        left, right = candidates_typed.alias("left"), baseline_typed.alias("right")
+        left_records, right_records = candidates_typed, baseline_typed
+        right_spatial_input = add_name_idf(baseline_typed)
     else:
-        unioned = candidates_typed.unionByName(baseline_typed)
-        spatial_input = (
-            unioned.withColumn(
-                features.NAME_IDF, compute_name_idf(F.col("name_clean_tokens"))
-            )
-            if needs_idf
-            else unioned
-        )
-        spatial_pairs = get_spatial_blocking_pairs(
-            spatial_input,
-            carried_columns,
-            model.blocking_radius_meters,
-            num_spatial_partitions,
-        )
-        left, right = unioned.alias("left"), unioned.alias("right")
+        left_records = right_records = candidates_typed.unionByName(baseline_typed)
+        right_spatial_input = None
+
+    spatial_pairs = get_spatial_blocking_pairs(
+        add_name_idf(left_records),
+        carried_columns,
+        model.blocking_radius_meters,
+        num_spatial_partitions,
+        right_records=right_spatial_input,
+    )
+    left, right = left_records.alias("left"), right_records.alias("right")
 
     surviving_keys = prune_blocking_pairs(spatial_pairs, model, score_pairs)
 

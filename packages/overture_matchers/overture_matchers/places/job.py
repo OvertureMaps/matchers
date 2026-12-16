@@ -20,7 +20,7 @@ from pyspark.sql import functions as F
 
 from overture_matchers import ids
 from overture_matchers.core import io
-from overture_matchers.core.config import LINKAGE_MODE, RunConfig, rewrite_s3_to_s3a
+from overture_matchers.core.config import MatchingMode, RunConfig, rewrite_s3_to_s3a
 from overture_matchers.core.libpostal import ship_libpostal_data_to_workers
 from overture_matchers.core.local import run_local
 from overture_matchers.core.stages import (
@@ -362,7 +362,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         match_history=config.match_history,
         blocking_resolution=config.blocking_resolution or BLOCKING_RESOLUTION,
     )
-    linkage = config.mode == LINKAGE_MODE
+    linkage = config.mode == MatchingMode.LINKAGE
     matched = run_stage(
         spark,
         config,

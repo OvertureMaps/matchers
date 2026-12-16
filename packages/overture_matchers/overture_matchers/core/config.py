@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import json
 from dataclasses import asdict, dataclass
+from enum import StrEnum
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any
 
@@ -41,9 +42,13 @@ _REQUIRED = ("output_path", "input", "baseline", "provider")
 _BOOLS = ("match_history", "output_debug")
 _PATH_MAPS = ("input", "baseline")
 
-CONFLATION_MODE = "conflation"
-LINKAGE_MODE = "linkage"
-VALID_MODES = (CONFLATION_MODE, LINKAGE_MODE)
+
+class MatchingMode(StrEnum):
+    """Matching mode for a matcher run."""
+
+    CONFLATION = "conflation"
+    LINKAGE = "linkage"
+
 
 LIBPOSTAL_DATA_DIR_CONF = "spark.sedona.libpostal.dataDir"
 _SEDONA_PARSE_ADDRESS_CLASS = "org.apache.spark.sql.sedona_sql.expressions.ParseAddress"
@@ -69,12 +74,14 @@ def _parse_blocking_resolution(value: Any) -> int:
     )
 
 
-def _parse_mode(value: Any) -> str:
+def _parse_mode(value: Any) -> MatchingMode:
+    if isinstance(value, MatchingMode):
+        return value
     if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized in VALID_MODES:
-            return normalized
-    raise ValueError(f"mode must be one of {VALID_MODES}, got {value!r}")
+        with contextlib.suppress(ValueError):
+            return MatchingMode(value.strip().lower())
+    valid = tuple(m.value for m in MatchingMode)
+    raise ValueError(f"mode must be one of {valid}, got {value!r}")
 
 
 def _sedona_version(spark: SparkSession) -> str | None:
@@ -153,7 +160,7 @@ class RunConfig:
     model_jar: str | None = None
     model_tests_jar: str | None = None
     blocking_resolution: int | None = None
-    mode: str = CONFLATION_MODE
+    mode: MatchingMode = MatchingMode.CONFLATION
 
     @classmethod
     def from_params(cls, params: dict[str, Any]) -> RunConfig:
