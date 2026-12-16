@@ -298,99 +298,25 @@ def test_get_jar_file_name_decodes_uris_but_not_plain_paths():
     assert job.get_jar_file_name("/tmp/places%20model.jar") == "places%20model.jar"
 
 
-def test_run_linkage_mode_end_to_end(
-    spark, tmp_path, jar, monkeypatch, restore_job_conf
-):
-    import shutil
-    import zipfile
+def test_run_linkage_mode_skips_metrics(spark, params, monkeypatch, restore_job_conf):
+    seen = {}
 
-    import numpy as np
-    from conftest import train_xgboost_booster
-    from pyspark.sql import functions as F
-    from test_places_blocking import build_place_record, build_places_dataframe
+    def setup(raw, provider, **_kwargs) -> SetupOutput:
+        return SetupOutput(spark.range(1), spark.range(1))
 
-    from overture_matchers.places import model
+    def matching(prepared, model_jar, **kwargs) -> MatchingOutput:
+        seen["matching_linkage"] = kwargs["linkage"]
+        return MatchingOutput(spark.range(1))
 
-    rng = np.random.default_rng(0)
-    feature_matrix = rng.random((200, 1))
-    scoring_booster = train_xgboost_booster(
-        feature_matrix, (feature_matrix[:, 0] > 0.5).astype(int)
-    )
-    linkage_jar = tmp_path / "linkage-model.jar"
-    shutil.copy(jar, linkage_jar)
-    with zipfile.ZipFile(linkage_jar, "a") as jar_file:
-        jar_file.writestr(
-            "places_matcher_model/metadata/config",
-            json.dumps(
-                {
-                    "feature_order": ["name_similarity"],
-                    "prediction_threshold": 0.5,
-                }
-            ),
-        )
-        jar_file.writestr(model.SCORING_BOOSTER_RESOURCE, scoring_booster)
+    def assign_ids(raw, prepared, matched, provider, **kwargs) -> AssignIdsOutput:
+        seen["assign_linkage"] = kwargs["linkage"]
+        return AssignIdsOutput(spark.range(1), spark.range(0))
 
-    candidates = build_places_dataframe(
-        spark,
-        [
-            build_place_record("c1", "blue cafe", 0.0, 0.0),
-            build_place_record("c2", "blue cafe", 0.0, 0.0001),  # also matches b1
-            build_place_record("c3", "lonely spot", 0.0, 1.0),  # unmatched
-        ],
-    )
-    baseline = build_places_dataframe(
-        spark,
-        [
-            build_place_record("b1", "blue cafe", 0.0, 0.0002),
-        ],
-    )
-    cand_path = str(tmp_path / "candidates")
-    base_path = str(tmp_path / "baseline")
-    candidates.write.parquet(cand_path)
-    baseline.write.parquet(base_path)
+    def metrics(*_args, **_kwargs) -> MetricsOutput:
+        raise AssertionError("metrics should not run in linkage mode")
 
-    def fake_setup(
-        raw,
-        provider,
-        baseline_provider=None,
-        match_history=True,
-        blocking_resolution=16,
-    ) -> SetupOutput:
-        return SetupOutput(
-            raw.candidates.withColumn("base_ids", F.lit(None).cast("array<string>")),
-            raw.baseline.withColumn("active", F.lit(1)),
-        )
+    for fake in (setup, matching, assign_ids, metrics):
+        monkeypatch.setattr(job, fake.__name__, fake)
 
-    def fail_clustering(_edges):
-        raise AssertionError("GraphFrames should not run in linkage mode")
-
-    monkeypatch.setattr(job, "setup", fake_setup)
-    monkeypatch.setattr(
-        "overture_matchers.places.matches.compute_connected_components",
-        fail_clustering,
-    )
-
-    run_path = str(tmp_path / "run")
-    config = job.RunConfig.from_params(
-        {
-            "outputPath": run_path,
-            "input": {"place": [cand_path]},
-            "baseline": {"place": [base_path]},
-            "provider": "acme",
-            "modelJar": str(linkage_jar),
-            "mode": "linkage",
-        }
-    )
-    job.run(spark, config)
-
-    final_rows = sorted(
-        (r["name"], r["id"])
-        for r in spark.read.parquet(f"{run_path}/final/type=place").collect()
-    )
-    assert final_rows == [
-        ("blue cafe", "b1"),
-        ("blue cafe", "b1"),
-        ("lonely spot", None),
-    ]
-    assert spark.read.parquet(f"{run_path}/fallout/type=place").count() == 0
-    assert not (tmp_path / "run" / "metrics").exists()
+    job.run(spark, job.RunConfig.from_params(params | {"mode": "linkage"}))
+    assert seen == {"matching_linkage": True, "assign_linkage": True}

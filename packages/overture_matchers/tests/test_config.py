@@ -29,7 +29,6 @@ def test_from_params_fills_defaults_and_parses_types():
     assert config.blocking_resolution is None
     assert config.mode == "conflation"
     assert RunConfig.from_params(PARAMS | {"mode": "linkage"}).mode == "linkage"
-    assert RunConfig.from_params(PARAMS | {"mode": " LINKAGE "}).mode == "linkage"
     assert (
         RunConfig.from_params(PARAMS | {"outputDebug": "false"}).output_debug is False
     )

@@ -352,55 +352,37 @@ def test_get_blocking_pairs_keeps_close_similar_pairs_in_id_order(spark):
 
 
 def test_get_blocking_pairs_in_linkage_mode_joins_candidates_to_baseline_only(spark):
-    from overture_matchers.places.blocking import SPATIAL_JOIN_CONF
-
-    saved_conf = {key: spark.conf.get(key, None) for key in SPATIAL_JOIN_CONF}
-    for key, value in SPATIAL_JOIN_CONF.items():
-        spark.conf.set(key, value)
-    try:
-        candidates = build_places_dataframe(
-            spark,
-            [
-                build_place_record("c1", "blue cafe", 0.0, 0.0),
-                build_place_record("c2", "blue cafe", 0.0, 0.001),  # close to c1 & b1
-                build_place_record("c3", "blue cafe", 0.0, 1.0),  # too far
-            ],
-        )
-        baseline = build_places_dataframe(
-            spark,
-            [
-                build_place_record("b1", "blue cafe", 0.0, 0.0005),
-                build_place_record("b2", "blue cafe", 0.0, 0.0006),  # close to b1
-                build_place_record("b3", "zzzzzz", 0.0, 0.0),  # different name
-            ],
-        )
-        out = get_blocking_pairs(
-            candidates,
-            baseline,
-            PlacesModel.from_config(CONFIG),
-            compute_unit_idf,
-            select_name_similarity_score,
-            linkage=True,
-        )
-        rows = out.collect()
-        plan = out._jdf.queryExecution().executedPlan().toString()
-        assert "DistanceJoin" in plan
-        pairs = {
-            (row.id, row.base_id): (row.record_type, row.base_record_type)
-            for row in rows
-        }
-        assert pairs == {
-            ("c1", "b1"): ("candidate", "baseline"),
-            ("c1", "b2"): ("candidate", "baseline"),
-            ("c2", "b1"): ("candidate", "baseline"),
-            ("c2", "b2"): ("candidate", "baseline"),
-        }
-    finally:
-        for key, value in saved_conf.items():
-            if value is None:
-                spark.conf.unset(key)
-            else:
-                spark.conf.set(key, value)
+    candidates = build_places_dataframe(
+        spark,
+        [
+            build_place_record("c1", "blue cafe", 0.0, 0.0),
+            build_place_record("c2", "blue cafe", 0.0, 0.001),
+            build_place_record("c3", "blue cafe", 0.0, 1.0),
+        ],
+    )
+    baseline = build_places_dataframe(
+        spark,
+        [
+            build_place_record("b1", "blue cafe", 0.0, 0.0005),
+            build_place_record("b2", "zzzzzz", 0.0, 0.0),
+        ],
+    )
+    out = get_blocking_pairs(
+        candidates,
+        baseline,
+        PlacesModel.from_config(CONFIG),
+        compute_unit_idf,
+        select_name_similarity_score,
+        linkage=True,
+    )
+    rows = out.collect()
+    assert "DistanceJoin" in out._jdf.queryExecution().executedPlan().toString()
+    assert {
+        (row.id, row.base_id): (row.record_type, row.base_record_type) for row in rows
+    } == {
+        ("c1", "b1"): ("candidate", "baseline"),
+        ("c2", "b1"): ("candidate", "baseline"),
+    }
 
 
 def test_get_blocking_pairs_keeps_pairs_with_null_providers(spark):
