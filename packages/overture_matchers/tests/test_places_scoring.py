@@ -600,6 +600,56 @@ def test_matching_writes_checkpoints_and_matches_with_the_jar_engines(
     assert not (quiet / "matches_validated").exists()
 
 
+def test_match_by_linkage_writes_checkpoints_and_picks_one_match_per_candidate(
+    spark, scoring_jar, cache, tmp_path
+):
+    candidates = build_places_dataframe(
+        spark,
+        [
+            build_place_record("z1", "blue cafe", 0.0, 0.0),
+            build_place_record("z2", "blue cafe", 0.0, 0.0002),
+            build_place_record("u", "blue cafe", 0.0, 1.0),
+            build_place_record("h", "blue cafe", 0.0, 0.0002),
+        ],
+    ).withColumn(
+        "base_ids",
+        F.when(F.col("id") == "h", F.array(F.lit("b2"), F.lit("b1"))).cast(
+            "array<string>"
+        ),
+    )
+    baseline = build_places_dataframe(
+        spark,
+        [
+            build_place_record("b1", "blue cafe", 0.0, 0.0005),
+            build_place_record("b2", "red bar", 0.0, 0.0005),
+        ],
+    ).withColumn("active", F.lit(1))
+    out = job.match_by_linkage(
+        SetupOutput(candidates, baseline), scoring_jar, str(tmp_path), CACHE
+    )
+    for name in ("blocking", "scores"):
+        written = stage_io.read_output(spark, str(tmp_path), name, job.FEATURE_TYPE)
+        assert {(row.id, row.base_id) for row in written.collect()} == {
+            ("b1", "z1"),
+            ("b1", "z2"),
+        }
+    rows = {
+        row.id: (row.base_id, row.match_type, row.match_sub_type, row.cluster_id)
+        for row in out.matches.collect()
+    }
+    assert dict(out.matches.dtypes) == MATCHES_COLUMN_TYPES
+    assert {k: v[:3] for k, v in rows.items()} == {
+        "z1": ("b1", "match", "candidate_baseline"),
+        "z2": ("b1", "match", "candidate_baseline"),
+        "h": ("b1", "match", "candidate_baseline"),
+        "u": (None, "nomatch", "nomatch"),
+    }
+    assert rows["z1"][3] == "z1"
+    assert rows["z2"][3] == "z2"
+    assert rows["h"][3] == "h"
+    assert rows["u"][3] is not None
+
+
 def test_predict_margin_and_probability_matches_the_booster(scoring_jar):
     booster = model.load_xgboost_booster(
         os.path.basename(scoring_jar), model.SCORING_BOOSTER_RESOURCE

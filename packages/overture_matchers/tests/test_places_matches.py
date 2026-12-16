@@ -230,8 +230,8 @@ def test_build_linkage_match_results_picks_best_base_id_per_candidate(
             # Score tie breaks by ascending base_id
             ("c2", CANDIDATE, "B-2", BASELINE, 0.8, 1, "p", "b"),
             ("c2", CANDIDATE, "B-1", BASELINE, 0.8, 1, "p", "b"),
-            # Two candidates matching the same base_id both keep it
-            ("c3", CANDIDATE, "B-1", BASELINE, 0.85, 1, "p", "b"),
+            # ID-ordered pair with baseline on left swaps back; shared base_id kept
+            ("B-1", BASELINE, "c3", CANDIDATE, 0.85, 1, "b", "p"),
         ],
         PAIR_SCHEMA,
     )
@@ -249,12 +249,14 @@ def test_build_linkage_match_results_picks_best_base_id_per_candidate(
     out = build_linkage_match_results(accepted_pairs, candidates, baseline)
     assert out.columns == list(MATCH_RESULT_COLUMNS)
     rows = {
-        row.id: (row.base_id, row.match_type, row.base_active) for row in out.collect()
+        row.id: (row.base_id, row.match_type, row.base_active, row.cluster_id)
+        for row in out.collect()
     }
-    assert rows == {
+    assert {k: v[:3] for k, v in rows.items()} == {
         "c0": ("B-active", "match", 1),
         "c1": ("B-high", "match", 1),
         "c2": ("B-1", "match", 1),
         "c3": ("B-1", "match", 1),
         "c4": (None, "nomatch", 1),
     }
+    assert rows["c3"][3] == "c3"

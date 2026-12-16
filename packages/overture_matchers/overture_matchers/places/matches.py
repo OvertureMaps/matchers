@@ -99,8 +99,10 @@ def _require_non_null_score(pair_id: Column, composite_score: Column) -> Column:
     return F.coalesce(checked.otherwise(composite_score), F.lit(0.0))
 
 
-def _build_match_rows(accepted_pairs: DataFrame, cluster_id: Column) -> DataFrame:
-    """Build one MATCH row per accepted pair with the given ``cluster_id`` column."""
+def _build_match_rows(
+    accepted_pairs: DataFrame, cluster_id: Column | None = None
+) -> DataFrame:
+    """Build one MATCH row per accepted pair, defaulting ``cluster_id`` to ``id``."""
     should_swap = (F.col("pairs.record_type") == BASELINE) & (
         F.col("pairs.base_record_type") == CANDIDATE
     )
@@ -126,7 +128,7 @@ def _build_match_rows(accepted_pairs: DataFrame, cluster_id: Column) -> DataFram
         "composite_score": _require_non_null_score(
             F.col("pairs.id"), F.col("pairs.composite_score")
         ),
-        "cluster_id": cluster_id,
+        "cluster_id": sides["id"] if cluster_id is None else cluster_id,
         # Always MATCH. Deriving it from the data keeps it nullable in the
         # written schema, where a literal would be folded to non-nullable.
         "match_type": F.when(sub_type.isNotNull(), F.lit(MATCH)),
@@ -237,9 +239,7 @@ def build_linkage_match_results(
     ``base_id``) without running GraphFrames. Unmatched candidates get a
     ``nomatch`` row with a null ``base_id``.
     """
-    match_rows = _build_match_rows(
-        accepted_pairs.alias("pairs"), F.col("pairs.id").cast("string")
-    )
+    match_rows = _build_match_rows(accepted_pairs.alias("pairs"))
     ranking = Window.partitionBy("id").orderBy(
         F.col("base_active").desc(),
         F.col("composite_score").desc(),

@@ -2,9 +2,12 @@
 # Copyright (c) 2026 by the Overture Maps Foundation
 """Build spatial candidate pairs and filter them with the blocking model.
 
-Union candidates without history with the whole baseline, then self-join within
-the model's radius. The blocking booster scores each pair on a few cheap
-features. Keep only pairs above its threshold for scoring.
+Conflation unions candidates without history with the whole baseline and
+self-joins within the model's radius on ``id < base_id``. Linkage spatial-joins
+candidates without history directly against the baseline within the same radius
+and orients each pair in ID order so both modes score pairs identically. The
+blocking booster scores each pair on a few cheap features and keeps only pairs
+above its threshold for scoring.
 """
 
 from __future__ import annotations
@@ -75,14 +78,12 @@ def get_spatial_blocking_pairs(
     num_partitions: int,
     right_records: DataFrame | None = None,
 ) -> DataFrame:
-    """Get pairs of records closer than ``radius_meters``.
+    """Get pairs of records closer than ``radius_meters``, oriented by ID.
 
-    When ``right_records`` is omitted, self-joins ``records`` and keeps pairs
-    ordered by ``id < base_id``. When ``right_records`` is given, spatial-joins
-    ``records`` on the left against ``right_records`` on the right in role order
-    (without an ``id < base_id`` filter). Because greedy fuzzy token features
-    depend on input order, a pair oriented in role order can score differently
-    from the same pair oriented by ID.
+    When ``right_records`` is omitted, self-joins ``records`` on
+    ``id < base_id``. When ``right_records`` is given, spatial-joins ``records``
+    against ``right_records`` and swaps any pair with ``left.id > right.id`` so
+    blocking and scoring see the same ID-ordered orientation in every mode.
 
     Keep the distance test as ``ST_DistanceSphere(a, b) < radius``. Otherwise
     Sedona plans a cartesian product instead of a distance join. The session
@@ -117,21 +118,36 @@ def get_spatial_blocking_pairs(
             num_partitions
         )
         join_condition = distance < radius_meters
+
+    swap = F.col("s.id") > F.col("t.id")
+
+    def orient(column_name: str) -> tuple[Column, Column]:
+        left_col, right_col = F.col(f"s.{column_name}"), F.col(f"t.{column_name}")
+        if right_records is None:
+            return left_col, right_col
+        return (
+            F.when(swap, right_col).otherwise(left_col),
+            F.when(swap, left_col).otherwise(right_col),
+        )
+
+    left_id, right_id = orient("id")
+    left_provider, right_provider = orient("provider")
     return (
         left_points.alias("s")
         .join(right_points.alias("t"), join_condition, "inner")
         .select(
-            F.col("s.id").alias("id"),
-            F.col("s.provider").alias("provider"),
-            F.col("t.id").alias("base_id"),
-            F.col("t.provider").alias("base_provider"),
+            left_id.alias("id"),
+            left_provider.alias("provider"),
+            right_id.alias("base_id"),
+            right_provider.alias("base_provider"),
             distance.alias(features.GEO_DISTANCE),
             *[
                 column
                 for column_name in carried_columns
+                for left_val, right_val in (orient(column_name),)
                 for column in (
-                    F.col(f"s.{column_name}").alias(column_name),
-                    F.col(f"t.{column_name}").alias(f"base_{column_name}"),
+                    left_val.alias(column_name),
+                    right_val.alias(f"base_{column_name}"),
                 )
             ],
         )
@@ -217,16 +233,20 @@ def _block_pairs(
     surviving_keys = prune_blocking_pairs(spatial_pairs, model, score_pairs)
 
     output_columns = [*RECORD_KEY, "record_type", *PAIR_COLUMNS]
-    right_side = left_records if right_records is None else right_records
+    all_records = (
+        left_records
+        if right_records is None
+        else left_records.unionByName(right_records)
+    )
     joined = (
         surviving_keys.alias("pairs")
         .join(
-            left_records.alias("left"),
+            all_records.alias("left"),
             (F.col("left.id") == F.col("pairs.id"))
             & F.col("left.provider").eqNullSafe(F.col("pairs.provider")),
         )
         .join(
-            right_side.alias("right"),
+            all_records.alias("right"),
             (F.col("right.id") == F.col("pairs.base_id"))
             & F.col("right.provider").eqNullSafe(F.col("pairs.base_provider")),
         )
@@ -280,11 +300,9 @@ def get_linkage_blocking_pairs(
 ) -> DataFrame:
     """Get candidate-to-baseline pairs that pass blocking for linkage mode.
 
-    Spatial-joins ``candidates`` on the left against ``baseline`` on the right
-    in role order (candidate as ``id``, baseline as ``base_id``), excluding
-    candidate-candidate and baseline-baseline pairs. Because greedy fuzzy token
-    features depend on input order, pairs can score differently here than under
-    conflation's ``id < base_id`` order.
+    Spatial-joins ``candidates`` against ``baseline`` (excluding
+    candidate-candidate and baseline-baseline pairs) and orients each pair in
+    ID order so blocking and scoring match conflation.
     """
     return _block_pairs(
         _tag_blocking_records(candidates, CANDIDATE),

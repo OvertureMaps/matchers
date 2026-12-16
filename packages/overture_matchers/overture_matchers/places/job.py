@@ -388,30 +388,22 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         match_history=config.match_history,
         blocking_resolution=config.blocking_resolution or BLOCKING_RESOLUTION,
     )
-    if config.mode == MatchingMode.LINKAGE:
-        run_stage(
-            spark,
-            config,
-            FEATURE_TYPE,
-            match_by_linkage,
-            prepared,
-            model_jar=config.model_jar,
-            output_path=config.output_path,
-            embeddings_cache_table=config.embeddings_cache_table,
-            output_debug=config.output_debug,
-        )
-        return
+    matching_stage = (
+        match_by_linkage if config.mode == MatchingMode.LINKAGE else matching
+    )
     matched = run_stage(
         spark,
         config,
         FEATURE_TYPE,
-        matching,
+        matching_stage,
         prepared,
         model_jar=config.model_jar,
         output_path=config.output_path,
         embeddings_cache_table=config.embeddings_cache_table,
         output_debug=config.output_debug,
     )
+    if config.mode == MatchingMode.LINKAGE:
+        return
     assigned = run_stage(
         spark,
         config,

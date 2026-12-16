@@ -126,7 +126,6 @@ def test_run_chains_stage_outputs_and_skips_on_rerun(
         output_path=None,
         embeddings_cache_table=None,
         output_debug=True,
-        linkage=False,
     ) -> MatchingOutput:
         calls["matching"] = (
             prepared.candidates.count(),
@@ -134,14 +133,13 @@ def test_run_chains_stage_outputs_and_skips_on_rerun(
             model_jar,
             output_path,
             output_debug,
-            linkage,
         )
         return MatchingOutput(spark.range(5))
 
     def assign_ids(
-        raw, prepared, matched, provider, output_path=None, linkage=False
+        raw, prepared, matched, provider, output_path=None
     ) -> AssignIdsOutput:
-        calls["assign_ids"] = (matched.matches.count(), provider, output_path, linkage)
+        calls["assign_ids"] = (matched.matches.count(), provider, output_path)
         return AssignIdsOutput(spark.range(6), spark.range(7))
 
     def metrics(
@@ -167,8 +165,8 @@ def test_run_chains_stage_outputs_and_skips_on_rerun(
     run = params["outputPath"]
     assert calls == {
         "setup": (2, False, 14),
-        "matching": (3, 4, config.model_jar, run, False, False),
-        "assign_ids": (5, config.provider, run, False),
+        "matching": (3, 4, config.model_jar, run, False),
+        "assign_ids": (5, config.provider, run),
         "metrics": (6, 7, ("shared", "loaded")),
     }
     calls.clear()

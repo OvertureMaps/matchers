@@ -103,7 +103,7 @@ def _select_best_baseline_match(classified_matches: DataFrame) -> DataFrame:
     1. Active baseline IDs rank above inactive ones.
     2. Baseline IDs that appear in more of the cluster's pairs rank higher.
     3. Higher best-candidate scores rank higher.
-    4. Larger baseline IDs rank higher, then larger candidate IDs.
+    4. Smaller baseline IDs rank higher, then larger candidate IDs.
     """
     best_match_pairs = classified_matches.where(F.col("_cluster_type") == "best_match")
     is_candidate_baseline_pair = F.col("match_sub_type").eqNullSafe(CANDIDATE_BASELINE)
@@ -120,24 +120,20 @@ def _select_best_baseline_match(classified_matches: DataFrame) -> DataFrame:
         )
         .where(F.col("best").isNotNull())
     )
-    ranked = per_baseline_id.select(
-        "cluster_id",
-        "base_id",
-        F.struct(
-            F.col("best.base_active").alias("active"),
-            "occurrences",
-            F.col("best.composite_score").alias("score"),
-            "base_id",
-            F.col("best.id").alias("id"),
-        ).alias("rank"),
+    ranking = Window.partitionBy("cluster_id").orderBy(
+        F.col("best.base_active").desc(),
+        F.col("occurrences").desc(),
+        F.col("best.composite_score").desc(),
+        F.col("base_id").asc_nulls_last(),
+        F.col("best.id").desc(),
     )
     return (
-        ranked.groupBy("cluster_id")
-        .agg(F.max("rank").alias("best_match"))
+        per_baseline_id.withColumn("_rank", F.row_number().over(ranking))
+        .where(F.col("_rank") == 1)
         .select(
             "cluster_id",
-            F.col("best_match.id").alias("id"),
-            F.col("best_match.base_id").alias("base_id"),
+            F.col("best.id").alias("id"),
+            "base_id",
         )
     )
 

@@ -352,7 +352,7 @@ def test_get_blocking_pairs_keeps_close_similar_pairs_in_id_order(spark):
     }
 
 
-def test_get_linkage_blocking_pairs_joins_candidates_to_baseline_in_role_order(spark):
+def test_get_linkage_blocking_pairs_joins_candidates_to_baseline_in_id_order(spark):
     candidates = build_places_dataframe(
         spark,
         [
@@ -381,7 +381,7 @@ def test_get_linkage_blocking_pairs_joins_candidates_to_baseline_in_role_order(s
         (row.id, row.base_id): (row.record_type, row.base_record_type) for row in rows
     } == {
         ("a0", "b1"): ("candidate", "baseline"),
-        ("z1", "b1"): ("candidate", "baseline"),
+        ("b1", "z1"): ("baseline", "candidate"),
     }
 
 
