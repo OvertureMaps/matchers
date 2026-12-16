@@ -148,10 +148,13 @@ def test_assign_ids_rejects_null_or_repeated_candidate_ids(spark, tmp_path, ids)
         assign_ids(candidates, selected_matches, "acme", "place", str(tmp_path))
 
 
-def test_select_best_linkage_matches_ranks_by_score_and_base_id_tie_breaker(spark):
+def test_select_best_linkage_matches_ranks_by_active_score_and_base_id(spark):
     matches = spark.createDataFrame(
         [
-            # Highest score wins
+            # Active baseline beats inactive even with a lower score
+            build_match_pair("c0", "c0", "B-inactive", CANDIDATE_BASELINE_KIND, 0.99),
+            build_match_pair("c0", "c0", "B-active", CANDIDATE_BASELINE_KIND, 0.7),
+            # Highest score wins among active
             build_match_pair("c1", "c1", "B-low", CANDIDATE_BASELINE_KIND, 0.7),
             build_match_pair("c1", "c1", "B-high", CANDIDATE_BASELINE_KIND, 0.9),
             # Tie on score breaks by ascending base_id
@@ -164,10 +167,22 @@ def test_select_best_linkage_matches_ranks_by_score_and_base_id_tie_breaker(spar
         ],
         PAIR_COLUMNS,
     )
+    baseline = spark.createDataFrame(
+        [
+            ("B-inactive", 0),
+            ("B-active", 1),
+            ("B-low", 1),
+            ("B-high", 1),
+            ("B-1", 1),
+            ("B-2", 1),
+        ],
+        "id string, active int",
+    )
     selected_matches = {
-        tuple(row) for row in select_best_linkage_matches(matches).collect()
+        tuple(row) for row in select_best_linkage_matches(matches, baseline).collect()
     }
     assert selected_matches == {
+        ("c0", "B-active"),
         ("c1", "B-high"),
         ("c2", "B-1"),
         ("c3", "B-1"),

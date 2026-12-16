@@ -393,4 +393,4 @@ def test_run_linkage_mode_end_to_end(
         ("lonely spot", None),
     ]
     assert spark.read.parquet(f"{run_path}/fallout/type=place").count() == 0
-    assert spark.read.parquet(f"{run_path}/metrics/type=place").count() > 0
+    assert not (tmp_path / "run" / "metrics").exists()

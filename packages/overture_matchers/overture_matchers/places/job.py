@@ -278,7 +278,9 @@ def assign_ids(
 ) -> AssignIdsOutput:
     """Select the best match in each cluster and assign GERS IDs."""
     if linkage:
-        selected_matches = select_best_linkage_matches(matched.matches)
+        selected_matches = select_best_linkage_matches(
+            matched.matches, prepared.baseline
+        )
         fallout = raw.candidates.sparkSession.createDataFrame(
             [], "id string, duplicate_of string"
         )
@@ -387,20 +389,21 @@ def run(spark: SparkSession, config: RunConfig) -> None:
     )
     # Metrics reads the written outputs, so the selection caches are no longer needed.
     spark.catalog.clearCache()
-    run_stage(
-        spark,
-        config,
-        FEATURE_TYPE,
-        metrics,
-        raw,
-        prepared,
-        matched,
-        assigned,
-        config.provider,
-        add_places_inputs=lambda shared: load_places_metric_inputs(
-            spark, config, FEATURE_TYPE, shared
-        ),
-    )
+    if not linkage:
+        run_stage(
+            spark,
+            config,
+            FEATURE_TYPE,
+            metrics,
+            raw,
+            prepared,
+            matched,
+            assigned,
+            config.provider,
+            add_places_inputs=lambda shared: load_places_metric_inputs(
+                spark, config, FEATURE_TYPE, shared
+            ),
+        )
 
 
 class PlacesMatchingJob(SparkSedonaJob):
