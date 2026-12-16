@@ -1040,10 +1040,31 @@ def _rows(spark_rows):
     )
 
 
+def _side_by_side(cases):
+    """One table of several cases' pairs, each line id prefixed with its case's number.
+
+    A Spark call costs seconds however few its rows, so cases that can't meet share one.
+    Only for cases far apart, with the same columns: an id or a missing column shared
+    across cases would change what each one tests.
+    """
+    columns = list(cases[0].columns)
+    frames = []
+    for number, pairs in enumerate(cases):
+        assert list(pairs.columns) == columns
+        assert pairs[["id", "base_id"]].notna().all().all()
+        frames.append(
+            pairs.assign(
+                id=f"{number}:" + pairs["id"], base_id=f"{number}:" + pairs["base_id"]
+            )
+        )
+    return pd.concat(frames, ignore_index=True)
+
+
 def test_the_fallback_gives_the_same_groups_and_ids(sedona, monkeypatch, caplog):
     """Sedona 1.7's jars have no GraphFrames 0.11; the engine's own loop must match it, on
-    the examples and on the street grid, group ids and numbers included."""
-    cases = [example_pairs(area) for area in AREAS] + [make_grid_pairs()]
+    the examples and on the street grid, group ids and numbers included. The example
+    areas, on three continents, share one call."""
+    cases = [_side_by_side([example_pairs(area) for area in AREAS]), make_grid_pairs()]
     for pairs in cases:
         table = _to_spark(sedona, pairs)
         kwargs = {"keep_dropped": True, "tile_m": 500.0}
