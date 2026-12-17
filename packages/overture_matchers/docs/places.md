@@ -33,7 +33,7 @@ flowchart LR
 
 `blocking` holds one row per kept pair, oriented by `id < base_id` in both modes so blocking and scoring see the same pair order. Conflation includes candidate–baseline, candidate–candidate, and baseline–baseline pairs within the model's radius; linkage includes only candidate–baseline pairs. Rows carry both records' ids, providers and record types, and the columns the later features read.
 
-`matches` holds the match results. In conflation, it holds one row per accepted pair, grouped into connected components with `cluster_id`, plus one `nomatch` row for each unpaired candidate. In linkage, it holds one row per input candidate: the single best baseline match (preferring active baseline records, then highest `composite_score`, then ascending `base_id`) with the candidate's `id` as `cluster_id`, or a `nomatch` row with a null `base_id`. When `outputDebug` is true, matching also writes the accepted pairs to `matches_validated` before building `matches`.
+`matches` holds the match results. In conflation, it holds one row per accepted pair, grouped into connected components with `cluster_id`, plus one `nomatch` row for each unpaired candidate. In linkage, it holds one row per input candidate: the single best baseline match (preferring active baseline records, then highest `composite_score`, then descending `base_id`) with the candidate's `id` as `cluster_id`, or a `nomatch` row with a null `base_id`. When `outputDebug` is true, matching also writes the accepted pairs to `matches_validated` before building `matches`.
 
 The job sets `spark.sql.shuffle.partitions` to 1,920 when the session leaves it unset. Sedona's distance join also needs the spatial join settings the job applies at startup.
 

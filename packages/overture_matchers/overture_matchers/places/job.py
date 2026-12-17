@@ -293,7 +293,7 @@ def match_by_linkage(
 
     Pairs candidates against the baseline without clustering, selects each
     candidate's highest-ranked baseline match (preferring active baseline
-    records, then ``composite_score``, then ascending ``base_id``), and keeps
+    records, then ``composite_score``, then descending ``base_id``), and keeps
     unmatched candidates as ``nomatch`` rows.
     """
     accepted_pairs = _score_and_accept_pairs(

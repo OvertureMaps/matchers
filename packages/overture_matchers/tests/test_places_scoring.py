@@ -641,7 +641,7 @@ def test_match_by_linkage_writes_checkpoints_and_picks_one_match_per_candidate(
     assert {k: v[:3] for k, v in rows.items()} == {
         "z1": ("b1", "match", "candidate_baseline"),
         "z2": ("b1", "match", "candidate_baseline"),
-        "h": ("b1", "match", "candidate_baseline"),
+        "h": ("b2", "match", "candidate_baseline"),
         "u": (None, "nomatch", "nomatch"),
     }
     assert rows["z1"][3] == "z1"

@@ -53,13 +53,10 @@ MATCHES = [
     build_match_pair("null_id", "d1", "d2", CANDIDATE_CANDIDATE_KIND, 0.5),
     # in candidate-only clusters, IDs without a record type are fallout too
     ("untyped", "e1", None, "e2", None, *CANDIDATE_CANDIDATE_KIND, 0.4),
-    # score tie breaks by ascending base_id
-    build_match_pair("tie", "t", "B-2", CANDIDATE_BASELINE_KIND, 0.8),
-    build_match_pair("tie", "t", "B-1", CANDIDATE_BASELINE_KIND, 0.8),
     # a null cluster_id is one cluster
     build_match_pair(None, "m", "B-m", CANDIDATE_BASELINE_KIND, 0.5),
 ]
-BASELINE = [("B-active", 1), ("B-deleted", 0), ("B-q", 1), ("B-1", 1), ("B-2", 1)]
+BASELINE = [("B-active", 1), ("B-deleted", 0), ("B-q", 1)]
 
 
 @pytest.fixture
@@ -83,7 +80,6 @@ def test_selected_matches(selected):
         ("q", "B-q"),
         ("d1", None),
         ("e2", None),
-        ("t", "B-1"),
         ("m", "B-m"),
     }
 

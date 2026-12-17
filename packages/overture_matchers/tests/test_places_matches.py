@@ -227,7 +227,7 @@ def test_build_linkage_match_results_picks_best_base_id_per_candidate(
             # Highest score wins among active
             ("c1", CANDIDATE, "B-low", BASELINE, 0.7, 1, "p", "b"),
             ("c1", CANDIDATE, "B-high", BASELINE, 0.9, 1, "p", "b"),
-            # Score tie breaks by ascending base_id
+            # Score tie breaks by descending base_id
             ("c2", CANDIDATE, "B-2", BASELINE, 0.8, 1, "p", "b"),
             ("c2", CANDIDATE, "B-1", BASELINE, 0.8, 1, "p", "b"),
             # ID-ordered pair with baseline on left swaps back; shared base_id kept
@@ -255,7 +255,7 @@ def test_build_linkage_match_results_picks_best_base_id_per_candidate(
     assert {k: v[:3] for k, v in rows.items()} == {
         "c0": ("B-active", "match", 1),
         "c1": ("B-high", "match", 1),
-        "c2": ("B-1", "match", 1),
+        "c2": ("B-2", "match", 1),
         "c3": ("B-1", "match", 1),
         "c4": (None, "nomatch", 1),
     }

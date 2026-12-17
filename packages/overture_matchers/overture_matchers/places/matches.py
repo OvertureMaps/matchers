@@ -235,7 +235,7 @@ def build_linkage_match_results(
     """Build linkage ``matches``: one row per input candidate.
 
     Matched candidates keep their single best baseline match (preferring active
-    baseline records, then highest ``composite_score``, then ascending
+    baseline records, then highest ``composite_score``, then descending
     ``base_id``) without running GraphFrames. Unmatched candidates get a
     ``nomatch`` row with a null ``base_id``.
     """
@@ -243,7 +243,7 @@ def build_linkage_match_results(
     ranking = Window.partitionBy("id").orderBy(
         F.col("base_active").desc(),
         F.col("composite_score").desc(),
-        F.col("base_id").asc_nulls_last(),
+        F.col("base_id").desc_nulls_last(),
     )
     best_matches = (
         add_base_active(match_rows, baseline)

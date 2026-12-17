@@ -385,6 +385,35 @@ def test_get_linkage_blocking_pairs_joins_candidates_to_baseline_in_id_order(spa
     }
 
 
+def test_get_linkage_blocking_pairs_does_not_fan_out_shared_id_and_provider(spark):
+    candidates = build_places_dataframe(
+        spark,
+        [build_place_record("shared", "blue cafe", 0.0, 0.0)],
+    )
+    baseline = build_places_dataframe(
+        spark,
+        [
+            build_place_record("shared", "blue cafe", 0.0, 0.0),
+            build_place_record("b1", "blue cafe", 0.0, 0.0005),
+        ],
+    )
+    out = get_linkage_blocking_pairs(
+        candidates,
+        baseline,
+        PlacesModel.from_config(CONFIG),
+        compute_unit_idf,
+        select_name_similarity_score,
+    )
+    rows = [
+        (row.id, row.record_type, row.base_id, row.base_record_type)
+        for row in out.collect()
+    ]
+    assert sorted(rows) == [
+        ("b1", "baseline", "shared", "candidate"),
+        ("shared", "candidate", "shared", "baseline"),
+    ]
+
+
 def test_get_blocking_pairs_keeps_pairs_with_null_providers(spark):
     records = build_places_dataframe(
         spark,

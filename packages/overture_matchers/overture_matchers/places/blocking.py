@@ -90,8 +90,8 @@ def get_spatial_blocking_pairs(
     needs ``SPATIAL_JOIN_CONF``.
 
     Args:
-        records: Left-side records with ``id``, ``provider``, ``longitude``,
-            ``latitude`` and ``carried_columns``.
+        records: Left-side records with ``id``, ``provider``, ``record_type``,
+            ``longitude``, ``latitude`` and ``carried_columns``.
         carried_columns: Columns to carry to both sides of each pair.
         radius_meters: Radius in meters.
         num_partitions: Partitions of the records going into the join.
@@ -99,12 +99,13 @@ def get_spatial_blocking_pairs(
             linkage.
 
     Returns:
-        DataFrame with ``id``, ``provider``, ``base_id``, ``base_provider``,
-        ``geo_distance``, and each carried column on the left and as
-        ``base_<name>`` on the right.
+        DataFrame with ``id``, ``provider``, ``record_type``, ``base_id``,
+        ``base_provider``, ``base_record_type``, ``geo_distance``, and each
+        carried column on the left and as ``base_<name>`` on the right.
     """
     selected_columns = [
         *RECORD_KEY,
+        "record_type",
         F.expr("ST_Point(longitude, latitude)").alias("geometry"),
         *carried_columns,
     ]
@@ -132,14 +133,17 @@ def get_spatial_blocking_pairs(
 
     left_id, right_id = orient("id")
     left_provider, right_provider = orient("provider")
+    left_record_type, right_record_type = orient("record_type")
     return (
         left_points.alias("s")
         .join(right_points.alias("t"), join_condition, "inner")
         .select(
             left_id.alias("id"),
             left_provider.alias("provider"),
+            left_record_type.alias("record_type"),
             right_id.alias("base_id"),
             right_provider.alias("base_provider"),
+            right_record_type.alias("base_record_type"),
             distance.alias(features.GEO_DISTANCE),
             *[
                 column
@@ -167,7 +171,8 @@ def prune_blocking_pairs(
         score_pairs: Function that scores each pair from its feature columns.
 
     Returns:
-        DataFrame of ``id``, ``provider``, ``base_id``, and ``base_provider``.
+        DataFrame of ``id``, ``provider``, ``record_type``, ``base_id``,
+        ``base_provider``, and ``base_record_type``.
     """
     feature_columns: list[Column] = [
         features.BLOCKING_FEATURES[feature_name]()
@@ -176,8 +181,10 @@ def prune_blocking_pairs(
     scored_keys = spatial_pairs.select(
         "id",
         "provider",
+        "record_type",
         "base_id",
         "base_provider",
+        "base_record_type",
         score_pairs(feature_columns).alias("score"),
     )
     surviving_keys = scored_keys.filter(
@@ -243,12 +250,14 @@ def _block_pairs(
         .join(
             all_records.alias("left"),
             (F.col("left.id") == F.col("pairs.id"))
-            & F.col("left.provider").eqNullSafe(F.col("pairs.provider")),
+            & F.col("left.provider").eqNullSafe(F.col("pairs.provider"))
+            & (F.col("left.record_type") == F.col("pairs.record_type")),
         )
         .join(
             all_records.alias("right"),
             (F.col("right.id") == F.col("pairs.base_id"))
-            & F.col("right.provider").eqNullSafe(F.col("pairs.base_provider")),
+            & F.col("right.provider").eqNullSafe(F.col("pairs.base_provider"))
+            & (F.col("right.record_type") == F.col("pairs.base_record_type")),
         )
         .select(
             *[
