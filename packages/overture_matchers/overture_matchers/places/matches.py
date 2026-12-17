@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from overture_core.uuids_sql import generate_uuid4_sql
+from pyspark.sql import Window
 from pyspark.sql import functions as F
 
 from overture_matchers.clustering import (
@@ -18,6 +19,7 @@ from overture_matchers.clustering import (
     NO_MATCH,
     compute_connected_components,
 )
+from overture_matchers.places.selection import add_base_active
 from overture_matchers.prematch import BASELINE, CANDIDATE
 
 if TYPE_CHECKING:
@@ -97,24 +99,10 @@ def _require_non_null_score(pair_id: Column, composite_score: Column) -> Column:
     return F.coalesce(checked.otherwise(composite_score), F.lit(0.0))
 
 
-def build_clustered_match_rows(
-    accepted_pairs: DataFrame, components: DataFrame
+def _build_match_rows(
+    accepted_pairs: DataFrame, cluster_id: Column | None = None
 ) -> DataFrame:
-    """Build one MATCH row per accepted pair, in the cluster of its ``id``.
-
-    Blocking self-joins on ``id < base_id``, so baseline-candidate pairs can
-    arrive with the baseline record on the ``id`` side. This function swaps
-    those pairs so candidates always land on ``id`` and baseline records on
-    ``base_id``, as downstream ID selection expects.
-
-    Args:
-        accepted_pairs: Accepted pairs, in the scored-pair columns.
-        components: ``id`` and ``component`` for every ID in ``accepted_pairs``.
-
-    Returns:
-        ``matches`` rows for all accepted pairs.
-    """
-    aliased_pairs = accepted_pairs.alias("pairs")
+    """Build one MATCH row per accepted pair, defaulting ``cluster_id`` to ``id``."""
     should_swap = (F.col("pairs.record_type") == BASELINE) & (
         F.col("pairs.base_record_type") == CANDIDATE
     )
@@ -140,21 +128,42 @@ def build_clustered_match_rows(
         "composite_score": _require_non_null_score(
             F.col("pairs.id"), F.col("pairs.composite_score")
         ),
-        "cluster_id": F.col("components.component").cast("string"),
+        "cluster_id": sides["id"] if cluster_id is None else cluster_id,
         # Always MATCH. Deriving it from the data keeps it nullable in the
         # written schema, where a literal would be folded to non-nullable.
         "match_type": F.when(sub_type.isNotNull(), F.lit(MATCH)),
         "match_sub_type": sub_type,
         "base_active": F.lit(1),
     }
-    return aliased_pairs.join(
-        components.alias("components"), F.col("pairs.id") == F.col("components.id")
-    ).select(
+    return accepted_pairs.select(
         *(
             columns[column_name].alias(column_name)
             for column_name in MATCH_RESULT_COLUMNS
         )
     )
+
+
+def build_clustered_match_rows(
+    accepted_pairs: DataFrame, components: DataFrame
+) -> DataFrame:
+    """Build one MATCH row per accepted pair, in the cluster of its ``id``.
+
+    Blocking self-joins on ``id < base_id``, so baseline-candidate pairs can
+    arrive with the baseline record on the ``id`` side. This function swaps
+    those pairs so candidates always land on ``id`` and baseline records on
+    ``base_id``, as downstream ID selection expects.
+
+    Args:
+        accepted_pairs: Accepted pairs, in the scored-pair columns.
+        components: ``id`` and ``component`` for every ID in ``accepted_pairs``.
+
+    Returns:
+        ``matches`` rows for all accepted pairs.
+    """
+    joined = accepted_pairs.alias("pairs").join(
+        components.alias("components"), F.col("pairs.id") == F.col("components.id")
+    )
+    return _build_match_rows(joined, F.col("components.component").cast("string"))
 
 
 def build_no_match_rows(candidates: DataFrame, accepted_pairs: DataFrame) -> DataFrame:
@@ -218,3 +227,28 @@ def build_match_results(accepted_pairs: DataFrame, candidates: DataFrame) -> Dat
     return build_no_match_rows(candidates, accepted_pairs).unionByName(
         build_clustered_match_rows(accepted_pairs, compute_connected_components(edges))
     )
+
+
+def build_linkage_match_results(
+    accepted_pairs: DataFrame, candidates: DataFrame, baseline: DataFrame
+) -> DataFrame:
+    """Build linkage ``matches``: one row per input candidate.
+
+    Matched candidates keep their single best baseline match (preferring active
+    baseline records, then highest ``composite_score``, then descending
+    ``base_id``) without running GraphFrames. Unmatched candidates get a
+    ``nomatch`` row with a null ``base_id``.
+    """
+    match_rows = _build_match_rows(accepted_pairs.alias("pairs"))
+    ranking = Window.partitionBy("id").orderBy(
+        F.col("base_active").desc(),
+        F.col("composite_score").desc(),
+        F.col("base_id").desc_nulls_last(),
+    )
+    best_matches = (
+        add_base_active(match_rows, baseline)
+        .withColumn("_rank", F.row_number().over(ranking))
+        .where(F.col("_rank") == 1)
+        .select(*MATCH_RESULT_COLUMNS)
+    )
+    return build_no_match_rows(candidates, accepted_pairs).unionByName(best_matches)

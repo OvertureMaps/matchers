@@ -25,6 +25,7 @@ from overture_matchers.places.blocking import (
     PAIR_COLUMNS,
     SHUFFLE_PARTITIONS_CONF,
     get_blocking_pairs,
+    get_linkage_blocking_pairs,
     set_default_shuffle_partitions,
 )
 from overture_matchers.places.model import (
@@ -349,6 +350,68 @@ def test_get_blocking_pairs_keeps_close_similar_pairs_in_id_order(spark):
         ("a", "c"): ("baseline", "candidate"),
         ("b", "c"): ("candidate", "candidate"),
     }
+
+
+def test_get_linkage_blocking_pairs_joins_candidates_to_baseline_in_id_order(spark):
+    candidates = build_places_dataframe(
+        spark,
+        [
+            build_place_record("a0", "blue cafe", 0.0, 0.0),  # id < base_id
+            build_place_record("z1", "blue cafe", 0.0, 0.001),  # id > base_id
+            build_place_record("c3", "blue cafe", 0.0, 1.0),  # too far
+        ],
+    )
+    baseline = build_places_dataframe(
+        spark,
+        [
+            build_place_record("b1", "blue cafe", 0.0, 0.0005),
+            build_place_record("b2", "zzzzzz", 0.0, 0.0),
+        ],
+    )
+    out = get_linkage_blocking_pairs(
+        candidates,
+        baseline,
+        PlacesModel.from_config(CONFIG),
+        compute_unit_idf,
+        select_name_similarity_score,
+    )
+    rows = out.collect()
+    assert "DistanceJoin" in out._jdf.queryExecution().executedPlan().toString()
+    assert {
+        (row.id, row.base_id): (row.record_type, row.base_record_type) for row in rows
+    } == {
+        ("a0", "b1"): ("candidate", "baseline"),
+        ("b1", "z1"): ("baseline", "candidate"),
+    }
+
+
+def test_get_linkage_blocking_pairs_does_not_fan_out_shared_id_and_provider(spark):
+    candidates = build_places_dataframe(
+        spark,
+        [build_place_record("shared", "blue cafe", 0.0, 0.0)],
+    )
+    baseline = build_places_dataframe(
+        spark,
+        [
+            build_place_record("shared", "blue cafe", 0.0, 0.0),
+            build_place_record("b1", "blue cafe", 0.0, 0.0005),
+        ],
+    )
+    out = get_linkage_blocking_pairs(
+        candidates,
+        baseline,
+        PlacesModel.from_config(CONFIG),
+        compute_unit_idf,
+        select_name_similarity_score,
+    )
+    rows = [
+        (row.id, row.record_type, row.base_id, row.base_record_type)
+        for row in out.collect()
+    ]
+    assert sorted(rows) == [
+        ("b1", "baseline", "shared", "candidate"),
+        ("shared", "candidate", "shared", "baseline"),
+    ]
 
 
 def test_get_blocking_pairs_keeps_pairs_with_null_providers(spark):
