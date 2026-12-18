@@ -42,7 +42,8 @@ reproduces the 851-pair tile evaluation above.
 - North America contributes 561 of 851 test pairs. The model misses nine
   of 15 true matches in South America. Performance varies by region.
 - The model has no Hong Kong labels. Development fits without them reported
-  102 matches on 173 Hong Kong pairs, 41 of them wrong, and missed none.
+  102 matches on Hong Kong's 173 development and test pairs, 41 of them
+  wrong, and missed none.
   Hong Kong's roads carry no road class, so expect lower precision wherever
   classes are missing.
 - The link figures here were measured with v1.1 and not again with v1.2.

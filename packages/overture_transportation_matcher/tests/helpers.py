@@ -7,6 +7,8 @@ import json
 import os
 import shutil
 import sys
+import tempfile
+from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -1398,7 +1400,7 @@ def sedona_session(
             os.path.abspath(".coverage"),
         )
         builder = builder.config("spark.python.daemon.module", "spark_coverage_daemon")
-    spark = (
+    spark = (  # the builder, until getOrCreate below
         builder.master("local[1]")
         .appName(app_name)
         .config("spark.jars.packages", SEDONA_PACKAGES)
@@ -1414,6 +1416,29 @@ def sedona_session(
         # broadcast up. Late in the run, building one more broadcast ran out of heap.
         .config("spark.buffer.pageSize", "1m")
         .config("spark.sql.warehouse.dir", str(warehouse))
-        .getOrCreate()
     )
+    with _one_session_start_at_a_time():
+        spark = spark.getOrCreate()
     return SedonaContext.create(spark)
+
+
+@contextmanager
+def _one_session_start_at_a_time():
+    """Let one test process start its Spark session at a time.
+
+    Starting a session resolves the Sedona jars into the Ivy cache in the home folder.
+    With an empty cache, pytest-xdist's workers each downloaded the same jar at once, and
+    one of them read another's half-written file and failed to start.
+    """
+    try:
+        import fcntl
+    except ImportError:  # not POSIX: start without the lock
+        yield
+        return
+    path = Path(tempfile.gettempdir()) / "overture-transportation-matcher-spark.lock"
+    with path.open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)

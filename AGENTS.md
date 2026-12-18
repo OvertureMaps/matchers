@@ -9,6 +9,8 @@ This repository is the Python port of Overture's Scala matchers, which assign GE
 | Path | Holds |
 | --- | --- |
 | `packages/overture_matchers` | The published package: `core` is the run plumbing every theme shares, and each theme has its own subpackage with a `job` module. |
+| `packages/overture_transportation_matcher` | A second published package: the road matcher for transportation, a library with no job. It pins its model by SHA-256 and downloads it. |
+| `training/overture_transportation_matcher` | The recipe that trains the road matcher's model from pinned labels and tables. Not published. |
 | `parity` | A harness that compares two matcher runs on the same input. |
 | `docs` | Repo-wide docs: the port design and package versioning. |
 

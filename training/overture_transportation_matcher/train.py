@@ -141,9 +141,10 @@ def main():
             name: int(count)
             for name, count in sorted(train.osm_group.value_counts().items())
         },
-        "tables_version": json.loads((ROOT / "tables.json").read_text())[
-            "tables_version"
-        ],
+        # Tables passed with --tables are an experiment, not the pinned ones.
+        "tables_version": "experimental"
+        if args.tables
+        else json.loads((ROOT / "tables.json").read_text())["tables_version"],
         "labels_sha256": labels_digest(),
     }
     manifest = {
