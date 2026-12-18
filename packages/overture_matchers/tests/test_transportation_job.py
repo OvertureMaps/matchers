@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 by the Overture Maps Foundation
+"""The transportation job, end to end on two short streets."""
+
+import json
+import shutil
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from overture_transportation_matcher.model import pinned_model_paths
+from shapely import LineString
+
+from overture_matchers.core import io
+from overture_matchers.core.config import RunConfig
+from overture_matchers.core.local import run_local
+from overture_matchers.transportation import job
+
+
+def _write(path, rows):
+    pq.write_table(pa.Table.from_pylist(rows), path)
+    return str(path)
+
+
+@pytest.fixture
+def params(tmp_path):
+    """A street that two segments cover half each, and a segment a block away."""
+    street = LineString([(-71.06, 42.36), (-71.056, 42.36)])
+    west = LineString([(-71.06, 42.36), (-71.058, 42.36)])
+    east = LineString([(-71.058, 42.36), (-71.056, 42.36)])
+    far = LineString([(-71.06, 42.37), (-71.056, 42.37)])
+    roads = [{"id": "road-1", "geometry": street.wkb, "names": "Main Street"}]
+    segments = [
+        {"id": name, "geometry": line.wkb, "names": "Main Street", "subtype": "road"}
+        for name, line in (("west", west), ("east", east), ("far", far))
+    ]
+    return {
+        "outputPath": str(tmp_path / "run"),
+        "input": {"segment": _write(tmp_path / "roads.parquet", roads)},
+        "baseline": {"segment": _write(tmp_path / "segments.parquet", segments)},
+        "provider": "city",
+    }
+
+
+def test_the_job_links_a_street_to_the_segments_along_it(spark, tmp_path, params):
+    params_file = tmp_path / "params.json"
+    params_file.write_text(json.dumps(params))
+    run_local(job.run, str(params_file), spark=spark)
+    run_folder = params["outputPath"]
+    scores = io.read_output(spark, run_folder, "scores", job.FEATURE_TYPE)
+    assert {row.base_id for row in scores.collect()} == {"west", "east"}
+    links = io.read_output(spark, run_folder, "links", job.FEATURE_TYPE)
+    found = {row.base_id: row for row in links.collect()}
+    assert set(found) == {"west", "east"}
+    assert found["west"]["start"] == pytest.approx(0.0, abs=0.01)
+    assert found["west"]["end"] == pytest.approx(0.5, abs=0.01)
+    assert found["east"]["end"] == pytest.approx(1.0, abs=0.01)
+
+
+def test_a_rerun_skips_both_stages_and_needs_no_model(
+    spark, tmp_path, params, monkeypatch
+):
+    config = RunConfig.for_run(spark, params)
+    job.run(spark, config)
+
+    def fail(*args, **kwargs):
+        raise AssertionError("a finished stage ran again")
+
+    for name in ("load_model", "find_nearby_pairs", "pick_links_by_tile"):
+        monkeypatch.setattr(job, name, fail)
+    job.run(spark, config)
+
+
+def test_a_model_folder_is_read_in_place_of_the_pinned_model(spark, tmp_path):
+    folder = tmp_path / "model"
+    folder.mkdir()
+    for path in pinned_model_paths():
+        shutil.copyfile(path, folder / path.name)
+    model_json, manifest_json = job.load_model(spark, str(folder))
+    assert (model_json, manifest_json) == job.load_model(spark, None)
+    (folder / "spark_model.json").write_text("{}")
+    with pytest.raises(ValueError, match="manifest"):
+        job.load_model(spark, str(folder))
+
+
+def test_run_rejects_inputs_without_a_segment_entry(spark, params):
+    config = RunConfig.from_params(params | {"input": {"place": "/in.parquet"}})
+    with pytest.raises(ValueError, match="'segment' entry"):
+        job.run(spark, config)
+
+
+def test_transportation_params():
+    base = {"outputPath": "/r", "input": {}, "baseline": {}, "provider": "p"}
+    config = RunConfig.from_params(
+        base | {"searchRadiusM": "30", "modelPath": "s3://bucket/models/v1/"}
+    )
+    assert config.search_radius_m == 30.0
+    assert config.model_path == "s3a://bucket/models/v1"
+    assert RunConfig.from_params(base).search_radius_m is None
+    for bad in ("0", "-5", "wide", True):
+        with pytest.raises(ValueError, match="searchRadiusM"):
+            RunConfig.from_params(base | {"searchRadiusM": bad})

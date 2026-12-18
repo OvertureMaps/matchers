@@ -38,8 +38,21 @@ places = [
     "xgboost>=3.2,<4; sys_platform == 'darwin'",
 ]
 
+# The road matcher scores pairs with XGBoost and groups links with GraphFrames, which
+# the Sedona 1.9 shaded jar holds.
+transportation = [
+    "graphframes-py>=0.11,<0.12",
+    "overture-transportation-matcher",
+    "typing-extensions>=4.4",
+    "xgboost-cpu>=3.2,<4; sys_platform != 'darwin'",
+    "xgboost>=3.2,<4; sys_platform == 'darwin'",
+]
+
 [dependency-groups]
 dev = [
+    "graphframes-py>=0.11,<0.12",
+    "overture-transportation-matcher",
+    "typing-extensions>=4.4",
     "apache-sedona==1.9.1",  # The design pins Sedona 1.9.1 for the Python jobs.
     "numpy>=1.26,<2",  # PySpark 3.5.4 requires NumPy below 2, and PyArrow 26 requires 2 or newer.
     "pyarrow<26",
@@ -50,6 +63,11 @@ dev = [
     "xgboost-cpu>=3.2,<4; sys_platform != 'darwin'",
     "xgboost>=3.2,<4; sys_platform == 'darwin'",
 ]
+
+# The sibling package resolves from the checkout in development. Published wheels
+# resolve it from PyPI.
+[tool.uv.sources]
+overture-transportation-matcher = { path = "../overture_transportation_matcher" }
 
 [build-system]
 requires = ["setuptools>=77.0.3", "setuptools_scm>=8.0"]
