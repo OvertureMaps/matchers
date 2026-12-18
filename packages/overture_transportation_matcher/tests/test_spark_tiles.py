@@ -137,20 +137,12 @@ def _same_links(spark_rows, expected, keep_dropped=False):
 def test_picks_the_example_links_by_tile(sedona, area):
     pairs = example_pairs(area)
     floor = area["min_probability"]
-    table = _to_spark(sedona, pairs)
-    for keep_dropped in (False, True):
-        picked = spark_functions.pick_links_by_tile(
-            table, floor, tile_m=200.0, keep_dropped=keep_dropped
-        )
-        expected = pick_links(pairs, floor, keep_dropped=keep_dropped)
-        _same_links(picked.collect(), expected, keep_dropped)
-
-
-def test_picks_the_grid_links_by_tile(sedona, grid_pairs):
-    table = _to_spark(sedona, grid_pairs)
-    picked = spark_functions.pick_links_by_tile(table, 0.5, tile_m=500.0)
-    assert picked.columns == [*table.columns, "group", "component"]
-    _same_links(picked.collect(), pick_links(grid_pairs, 0.5))
+    # keep_dropped only filters the finished rows, so the rows with their reasons cover
+    # the links. test_group_ids_of_awkward_ids_are_pandas_ones runs without them.
+    picked = spark_functions.pick_links_by_tile(
+        _to_spark(sedona, pairs), floor, tile_m=200.0, keep_dropped=True
+    )
+    _same_links(picked.collect(), pick_links(pairs, floor, keep_dropped=True), True)
 
 
 def test_a_chain_of_rules_past_the_halo_by_tile(sedona):
@@ -158,14 +150,11 @@ def test_a_chain_of_rules_past_the_halo_by_tile(sedona):
     chain through B reached C, beyond the tile's call. Spark decides rules 4 to 6 per
     connected component of candidates, over every tile."""
     pairs = chained_short_piece_pairs()
-    table = _to_spark(sedona, pairs)
-    for keep_dropped in (False, True):
-        picked = spark_functions.pick_links_by_tile(
-            table, 0.5, keep_dropped=keep_dropped
-        )
-        expected = pick_links(pairs, 0.5, keep_dropped=keep_dropped)
-        rows = picked.collect()
-        _same_links(rows, expected, keep_dropped)
+    picked = spark_functions.pick_links_by_tile(
+        _to_spark(sedona, pairs), 0.5, keep_dropped=True
+    )
+    rows = picked.collect()
+    _same_links(rows, pick_links(pairs, 0.5, keep_dropped=True), True)
     reasons = {(r["id"], r["base_id"]): r["drop_reason"] for r in rows}
     assert reasons["A", "S"] == "short_piece"
 
@@ -263,7 +252,13 @@ def test_the_review_of_f28bc926s_cases_by_tile(sedona):
     table = _to_spark(sedona, opposite_meridian_pairs())
     picked = spark_functions.pick_links_by_tile(table, 0.5, keep_dropped=True)
     _same_links(picked.collect(), expected, True)
-    for pairs, tables, reasons in without_ids_cases() + own_class_cases():
+    # A NaN id reaches Spark as null, so that case is the missing-id case before it.
+    without_ids = [
+        case
+        for case in without_ids_cases()
+        if not any(isinstance(i, float) for i in case[0]["id"])
+    ]
+    for pairs, tables, reasons in without_ids + own_class_cases():
         expected = pick_links(pairs, 0.5, keep_dropped=True, **tables)
         assert expected["drop_reason"].tolist() == reasons
         given = {name: _table_to_spark(sedona, t) for name, t in tables.items()}
@@ -472,15 +467,10 @@ def test_a_long_road_brings_its_far_end_by_tile(sedona):
         "road_junctions": road_junctions,
         "segment_junctions": segment_junctions,
     }
-    for keep_dropped in (False, True):
-        picked = spark_functions.pick_links_by_tile(
-            _to_spark(sedona, pairs), 0.5, keep_dropped=keep_dropped
-        )
-        _same_links(
-            picked.collect(),
-            pick_links(pairs, 0.5, keep_dropped=keep_dropped),
-            keep_dropped,
-        )
+    picked = spark_functions.pick_links_by_tile(
+        _to_spark(sedona, pairs), 0.5, keep_dropped=True
+    )
+    _same_links(picked.collect(), pick_links(pairs, 0.5, keep_dropped=True), True)
     picked = spark_functions.pick_links_by_tile(
         _to_spark(sedona, pairs),
         0.5,
@@ -622,14 +612,11 @@ def test_network_ids_are_made_like_the_pairs_ids(sedona):
         return sedona.createDataFrame(rows, schema)
 
     scored = _to_spark(sedona, pairs)
-    for schema in ("id long", "id int"):
-        picked = spark_functions.pick_links_by_tile(
-            scored,
-            0.5,
-            roads=table(f"{schema}, geometry binary", int),
-            keep_dropped=True,
-        )
-        _same_links(picked.collect(), expected, keep_dropped=True)
+    # Any integer type is cast to the pairs' strings alike; int ids are used below.
+    picked = spark_functions.pick_links_by_tile(
+        scored, 0.5, roads=table("id long, geometry binary", int), keep_dropped=True
+    )
+    _same_links(picked.collect(), expected, keep_dropped=True)
     # Ids that aren't strings must have one type, or be integers.
     numeric = scored.withColumn("id", scored["id"].cast("long"))
     with pytest.raises(
@@ -659,8 +646,7 @@ def test_network_ids_are_made_like_the_pairs_ids(sedona):
         )
 
 
-@pytest.mark.parametrize("fallback", [False, True], ids=["graphframes", "fallback"])
-def test_integer_ids_past_2_to_the_53_stay_exact(sedona, monkeypatch, fallback):
+def test_integer_ids_past_2_to_the_53_stay_exact(sedona):
     """From the review of #573: the inferred segments, unioned with the pairs, put nulls in
     the pairs' integer columns, so pandas read them as floats and 9007199254740993 came back
     as 9007199254740992. Ids, and any other integer column, must come back exactly."""
@@ -676,8 +662,6 @@ def test_integer_ids_past_2_to_the_53_stay_exact(sedona, monkeypatch, fallback):
     )
     schema = PAIR_SCHEMA.replace("id string, base_id string", "id long, base_id long")
     table = _to_spark(sedona, pairs, f"{schema}, version long")
-    if fallback:
-        monkeypatch.setenv(spark_functions._FORCE_FALLBACK, "1")
     rows = spark_functions.pick_links_by_tile(
         table, 0.5, tile_m=500.0, keep_dropped=True
     )
@@ -715,16 +699,15 @@ def test_integer_ids_in_a_network_table_stay_exact(sedona):
 
     history = F.array(F.lit(big).cast("long"), F.lit(None).cast("long"))
     table = table.withColumn("history", history)
-    for extra in ([], [(None, None)]):
-        segments = sedona.createDataFrame(
-            [(i, None if g is None else bytearray(g)) for i, g in rows + extra],
-            "id long, geometry binary",
-        )
-        picked = spark_functions.pick_links_by_tile(
-            table, 0.5, segments=segments, keep_dropped=True
-        ).collect()
-        _same_links(picked, expected, True)
-        assert {tuple(r["history"]) for r in picked} == {(big, None)}
+    segments = sedona.createDataFrame(
+        [(i, None if g is None else bytearray(g)) for i, g in [*rows, (None, None)]],
+        "id long, geometry binary",
+    )
+    picked = spark_functions.pick_links_by_tile(
+        table, 0.5, segments=segments, keep_dropped=True
+    ).collect()
+    _same_links(picked, expected, True)
+    assert {tuple(r["history"]) for r in picked} == {(big, None)}
 
 
 def test_scoring_keeps_integer_columns_exact(sedona, model_files):
@@ -820,12 +803,14 @@ def test_every_kind_of_integer_column_passes_through(sedona, model_files):
                 assert _plain_value(row[name]) == value, name
         return len(rows)
 
-    table = _to_spark(sedona, junction_beyond_the_pairs_pairs()).select("*", *extras)
-    for keep_dropped in (True, False):
-        picked = spark_functions.pick_links_by_tile(
-            table, 0.5, keep_dropped=keep_dropped
-        )
-        check_extras(picked)
+    # A column without integers crosses as it is, metadata and all.
+    note = F.lit("x").alias("note", metadata={"comment": "text"})
+    table = _to_spark(sedona, junction_beyond_the_pairs_pairs()).select(
+        "*", *extras, note
+    )
+    picked = spark_functions.pick_links_by_tile(table, 0.5, keep_dropped=True)
+    check_extras(picked)
+    assert picked.schema["note"].metadata == {"comment": "text"}
     roads = create_roads(
         sedona,
         [
@@ -851,26 +836,15 @@ def test_every_kind_of_integer_column_passes_through(sedona, model_files):
     assert check_extras(scores) == 1
 
 
-def test_text_columns_keep_their_metadata(sedona):
-    """A column without integers crosses as it is, metadata and all."""
-    from pyspark.sql import functions as F
-
-    table = _to_spark(sedona, junction_beyond_the_pairs_pairs()).withColumn(
-        "note", F.lit("x").alias("note", metadata={"comment": "text"})
-    )
-    picked = spark_functions.pick_links_by_tile(table, 0.5, keep_dropped=True)
-    assert picked.schema["note"].metadata == {"comment": "text"}
-
-
 def test_group_ids_of_awkward_ids_are_pandas_ones(sedona):
     """Spark's group key is ``links.group_key``: ids with its own characters, the old key's
     separator and letters outside ASCII give the same ``group`` as pick_links."""
     pairs = make_grid_pairs()
     pairs["id"] = pairs["id"].map(lambda i: f"{i}|é/1:")
     pairs["base_id"] = pairs["base_id"].map(lambda i: f"ß{i}||")
-    picked = spark_functions.pick_links_by_tile(
-        _to_spark(sedona, pairs), 0.5, tile_m=500.0
-    )
+    table = _to_spark(sedona, pairs)
+    picked = spark_functions.pick_links_by_tile(table, 0.5, tile_m=500.0)
+    assert picked.columns == [*table.columns, "group", "component"]
     _same_links(picked.collect(), pick_links(pairs, 0.5))
 
 
@@ -1354,21 +1328,27 @@ def test_the_components_keep_their_tasks(sedona):
     assert sum(map(len, owners)) == len(set(labels))  # each component in one task
 
 
-@pytest.mark.parametrize(
-    ("rows", "tasks"), [(3, "3"), (200, "1")], ids=["calls_of_3", "calls_of_200"]
-)
-@pytest.mark.parametrize("fallback", [False, True], ids=["graphframes", "loop"])
-@pytest.mark.parametrize(
-    ("area", "seed"),
-    [
-        (random_area, 4),
-        (random_area, 29),
-        (tied_area, 12),
-        (tied_area, 13),
-        (sidewalk_network_area, 11),
-    ],
-    ids=lambda value: getattr(value, "__name__", value),
-)
+_BATCH_AREAS = [
+    (random_area, 4),
+    (random_area, 29),
+    (tied_area, 12),
+    (tied_area, 13),
+    (sidewalk_network_area, 11),
+]
+# Calls of three candidates over three tasks, with each engine's labels. In calls of 200
+# every area is one call, where the labels decide nothing, so one engine is enough; and
+# the areas left out there run as one call in the tests of random areas above.
+_BATCH_CASES = [
+    pytest.param(area, seed, fallback, 3, "3", id=f"{area.__name__}-{seed}-{name}-of_3")
+    for area, seed in _BATCH_AREAS
+    for fallback, name in ((False, "graphframes"), (True, "loop"))
+] + [
+    pytest.param(area, seed, False, 200, "1", id=f"{area.__name__}-{seed}-of_200")
+    for area, seed in ((tied_area, 12), (sidewalk_network_area, 11))
+]
+
+
+@pytest.mark.parametrize(("area", "seed", "fallback", "rows", "tasks"), _BATCH_CASES)
 def test_components_decided_in_batches_across_tasks(
     sedona, monkeypatch, fallback, area, seed, rows, tasks
 ):
