@@ -1,0 +1,21 @@
+{
+  "tables_version": "7a24d024af95",
+  "files": {
+    "auto.parquet": {
+      "bytes": 5163621,
+      "sha256": "7f756b757e1ef47ad259ed9fe03b8ac85d8726029910f021df9428d7f5cbd226"
+    },
+    "auto_inputs.parquet": {
+      "bytes": 7060958,
+      "sha256": "0bfb447e9128739e3ddb17a878797894282ea280fe7bd98c0533dc4b96f43a87"
+    },
+    "human.parquet": {
+      "bytes": 908949,
+      "sha256": "441314e55949c32cad50cbf4b64f946a93c58ac87a1103899b7f68c1d9f16ede"
+    },
+    "human_inputs.parquet": {
+      "bytes": 3078533,
+      "sha256": "b95a72f48880b7e480bb894c97adeaacaef786e0da25acd0695c9b46be6b0267"
+    }
+  }
+}

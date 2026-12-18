@@ -1,0 +1,139 @@
+{
+  "repository": "OvertureMaps/overture-labels",
+  "commit": "eecf6103a51738a56f45f39baf9ff4215e58d868",
+  "path": "labels/transportation/road-matching/pairs",
+  "files": {
+    "dataset=au_melbourne_roads/data.csv": {
+      "bytes": 17404,
+      "sha256": "1668a339572c5f354cb7c0510fd8d48362a2fe969c6edfe38e079ba1011d048d"
+    },
+    "dataset=au_sydney_roads/data.csv": {
+      "bytes": 43642,
+      "sha256": "31e1da57efa0a0df296882fa3abcdb0bf35d294652ef3e6a99aa4af26e62de2e"
+    },
+    "dataset=br_sao_paulo_roads/data.csv": {
+      "bytes": 22560,
+      "sha256": "764e23d017c35755c9cc4afc580f95a55b38eb07dee8491788382426e1694624"
+    },
+    "dataset=ca_toronto_roads/data.csv": {
+      "bytes": 20269,
+      "sha256": "591b4fb112a4d6b5ee1e0d6d6acd5adbf303bf939eb72696382af909a73fa097"
+    },
+    "dataset=ch_geneva_hiking_routes/data.csv": {
+      "bytes": 11909,
+      "sha256": "8af8849cc34a8c610bdbe221acdb33d600f53058ff96fdd729de7950489a9179"
+    },
+    "dataset=ch_geneva_pedestrian_network/data.csv": {
+      "bytes": 11984,
+      "sha256": "a14a40b590eb2a55797bcb6b6b654c5cf5ac5e904ef28daa8b9e7818d45a9bf7"
+    },
+    "dataset=co_bogota_bike_network/data.csv": {
+      "bytes": 6943,
+      "sha256": "2adbd2dd0005d02f7395ee0577e3c5e92e460b86614c7a1435177fcaf154fe12"
+    },
+    "dataset=co_bogota_roads/data.csv": {
+      "bytes": 25519,
+      "sha256": "f434641787be0ef3abbbade4de5d7d9f25527d449b8908d21fd736cb490ca562"
+    },
+    "dataset=de_berlin_roads/data.csv": {
+      "bytes": 23135,
+      "sha256": "08f5d1c1b18d72df5f468812340a5efdec3cec2fb5a5c764bae9e866d3b89d84"
+    },
+    "dataset=fi_helsinki_roads/data.csv": {
+      "bytes": 22935,
+      "sha256": "e0b6d8b5fc0d515dcb136571f2bc8af8bd2ec52deea0fd09aa4ab0a034daec63"
+    },
+    "dataset=gb_london_roads/data.csv": {
+      "bytes": 44831,
+      "sha256": "67636296eb26ba246c389cdce9beb8cede15433562b82eefa0358bf02343b15f"
+    },
+    "dataset=in_thrissur_pmgsy_roads/data.csv": {
+      "bytes": 9836,
+      "sha256": "2ca3a2dc85e78b7d3f8fc505358872b474ccdcee3c3025807b5eac8894160495"
+    },
+    "dataset=jp_sapporo_roads/data.csv": {
+      "bytes": 9981,
+      "sha256": "31e26b50855dc76a1f898e252fddf8bd9509de9ec6ff931d1c17f323a2f64b8d"
+    },
+    "dataset=ke_kisumu_roads/data.csv": {
+      "bytes": 19067,
+      "sha256": "99a97698d8bcf17f4786ab194569abfdfa3ef32c1921ee5a2db7d021670dcbe0"
+    },
+    "dataset=ke_nairobi_roads/data.csv": {
+      "bytes": 11830,
+      "sha256": "e5d3ea8080c133cf2230f669ae5a43129121692f0acbc62e554a22c61cf76a86"
+    },
+    "dataset=nl_amsterdam_roads/data.csv": {
+      "bytes": 48128,
+      "sha256": "ee11b6d95d5202ebd8a3087921af15884438eeee16d70786650faedc63540128"
+    },
+    "dataset=sg_singapore_footpaths/data.csv": {
+      "bytes": 18889,
+      "sha256": "ab109f950e1aa5bc3a2e2ddbe3b28bef5f1fc1614ed0df12dfeba403d03cb3b7"
+    },
+    "dataset=sg_singapore_roads/data.csv": {
+      "bytes": 48094,
+      "sha256": "581c118cfa66d832d09acad9e95ed992ea16d682297f03d1184dabbf376db7e3"
+    },
+    "dataset=tn_tunis_ml_roads/data.csv": {
+      "bytes": 48376,
+      "sha256": "3162651b538a434f014b534465e5faef3e026fa73363caf598288e12d968cbcb"
+    },
+    "dataset=us_austin_sidewalks/data.csv": {
+      "bytes": 20273,
+      "sha256": "68e5e600984c2ed2e593a481ef78ef38b9e3f034048037dde9109ec554deb7a2"
+    },
+    "dataset=us_boston_bike_network/data.csv": {
+      "bytes": 16397,
+      "sha256": "9359aa50f2fa9b0573809615e966c029bfcfd606c6227de3581a09b685c760fa"
+    },
+    "dataset=us_boston_sidewalks/data.csv": {
+      "bytes": 53378,
+      "sha256": "bd0c8d1884f11fbc56e751ba9f7fa75c8eb2aa59af2e4b2d9497013d310cdd92"
+    },
+    "dataset=us_boston_streets/data.csv": {
+      "bytes": 123547,
+      "sha256": "b7ba7aa1fac4049db1b5a826947e23ca45544e236327d441e2e2adf566a9c21f"
+    },
+    "dataset=us_fort_collins_sidewalks/data.csv": {
+      "bytes": 43259,
+      "sha256": "120b9341c9e613bd3a271deb1c3f12990c9b0d792ed18fe8845491152bc1a7df"
+    },
+    "dataset=us_fort_collins_streets/data.csv": {
+      "bytes": 38223,
+      "sha256": "a9a8984f413490d940efb5200ba2cd6e81a8ac4fa72eb42dd1d1d8145dd75480"
+    },
+    "dataset=us_frisco_trails/data.csv": {
+      "bytes": 31755,
+      "sha256": "d380356af85f7dc164a5cb42c144022cefec2e66cfc261d120259313fa181869"
+    },
+    "dataset=us_montana_helena/data.csv": {
+      "bytes": 38353,
+      "sha256": "bbeda5b360850e666ce901ac1034dfac264b4b072097a8b14aed9f65907b98b3"
+    },
+    "dataset=us_montana_missoula/data.csv": {
+      "bytes": 1187,
+      "sha256": "ab0dc8471dade57e05a60faf8949b00c99ce2da6d8e87cafee579dc71c0035d0"
+    },
+    "dataset=us_philadelphia_sidewalks/data.csv": {
+      "bytes": 63577,
+      "sha256": "2b2f790576dec8ed81d855ec01744995088926e91c8a9c461057238ffd8485c1"
+    },
+    "dataset=us_seattle_sidewalks/data.csv": {
+      "bytes": 36610,
+      "sha256": "0d30f0dc96c6277eb9bd4f7b891fb4278e24af844fd04f2e78a6b558efc049da"
+    },
+    "dataset=us_usfs_flathead/data.csv": {
+      "bytes": 12549,
+      "sha256": "a881014f7a870d77b49d4b0e746f437536e451820f5abfd21a2e60839fdff589"
+    },
+    "dataset=us_usfs_lolo/data.csv": {
+      "bytes": 20274,
+      "sha256": "e614840f2c73a3a581235379b4fe1f03249e0b4f1bc98504e955f268526db367"
+    },
+    "dataset=us_utah_slc_roads/data.csv": {
+      "bytes": 39866,
+      "sha256": "f19e915269ed6480d01e41a1de715079b4492b0e56c66138e3f706c6066c30fe"
+    }
+  }
+}

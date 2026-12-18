@@ -1,0 +1,40 @@
+name: Test transportation matcher training
+
+on:
+  pull_request:
+    paths:
+      - training/overture_transportation_matcher/**
+      - packages/overture_transportation_matcher/overture_transportation_matcher/pinned_model.json
+      - .github/workflows/test_transportation_matcher_training.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  training:
+    name: Check transportation matcher training
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: training/overture_transportation_matcher
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: training/overture_transportation_matcher/.python-version
+      - name: Check the training archive client offline
+        run: python -m unittest -v test_snapshot
+
+      # Only a manual run needs the training archive, the labels and ML dependencies.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: github.event_name == 'workflow_dispatch'
+      - name: Reproduce the pinned model and manifest
+        if: github.event_name == 'workflow_dispatch'
+        run: uv run --locked python check.py
