@@ -20,6 +20,11 @@ from overture_transportation_matcher.model import (
     MatchModel,
     pinned_model_paths,
 )
+from overture_transportation_matcher.projection import (
+    MAX_AREA_EASTING_M,
+    line_utm_zones,
+    project_to_zone,
+)
 from overture_transportation_matcher.spark import (
     find_nearby_pairs,
     pick_links_by_tile,
@@ -27,7 +32,7 @@ from overture_transportation_matcher.spark import (
 )
 from overture_transportation_matcher.tiles import DEFAULT_HALO_M
 from pyspark.sql import functions as F
-from pyspark.sql.types import BinaryType
+from pyspark.sql.types import BinaryType, StructType
 
 from overture_matchers.core import io
 from overture_matchers.core.config import RunConfig
@@ -55,6 +60,14 @@ _PICKER_COLUMNS = (
 )
 
 
+# Why a pair is in the skipped output: its road or its segment is too wide to measure.
+TOO_WIDE = "too_wide"
+
+# A pair whose two lines span fewer degrees of longitude than this is never too wide: its
+# road's first point is at most 3 degrees from its zone's meridian, and 8 degrees are under
+# 900 km anywhere.
+_SAFE_SPAN_DEGREES = 5.0
+
 # The subtype of a line that gives none, and of every line in a table without the column.
 ROAD_SUBTYPE = "road"
 
@@ -66,9 +79,10 @@ class PairingOutput(NamedTuple):
 
 
 class ScoringOutput(NamedTuple):
-    """Every candidate pair with its score."""
+    """Every candidate pair with its score, and the pairs left out."""
 
     scores: DataFrame
+    skipped: DataFrame
 
 
 class LinkingOutput(NamedTuple):
@@ -187,8 +201,15 @@ def candidate_counts(pairs: DataFrame) -> dict[str, float]:
 def scoring(
     paired: PairingOutput, model_json: str, manifest_json: str
 ) -> ScoringOutput:
-    """Score every pair."""
+    """Score every pair the link picker can measure, and list the others."""
     pairs = paired.pairs
+    too_wide = too_wide_pairs(pairs)
+    skipped = (
+        pairs.join(too_wide, on=["id", "base_id"], how="left_semi")
+        .select("id", "base_id", "subtype")
+        .withColumn("reason", F.lit(TOO_WIDE))
+    )
+    pairs = pairs.join(too_wide, on=["id", "base_id"], how="left_anti")
     # The pairs' files follow the spatial join's partitions, which follow where the roads
     # are: a few can hold most of the pairs. Spread them evenly before scoring, unless
     # they are in more partitions already.
@@ -201,7 +222,8 @@ def scoring(
             model_json,
             manifest_json,
             pass_through=[name for name in _PICKER_COLUMNS if name in pairs.columns],
-        )
+        ),
+        skipped,
     )
 
 
@@ -213,6 +235,51 @@ def halo_m(search_radius_m: float) -> float:
     up to half of it.
     """
     return max(DEFAULT_HALO_M, 2 * search_radius_m)
+
+
+def too_wide_pairs(pairs: DataFrame) -> DataFrame:
+    """Return the ``id`` and ``base_id`` of the pairs the link picker can't measure.
+
+    They are left out before scoring, so that link picking reads the scores as written.
+
+    The picker measures a pair in metres in the UTM zone of its road's first point, and
+    stops the run when the road or the segment reaches more than 1,000 km east or west of
+    that zone's meridian, where lengths are over 1.2% too long. A ferry route across an
+    ocean does. Most pairs are ruled out by their span in degrees, and the rest are
+    projected as the picker projects them.
+    """
+    road = "ST_GeomFromWKB(geometry)"
+    segment = "ST_GeomFromWKB(base_geometry)"
+    span = F.expr(
+        f"greatest(ST_XMax({road}), ST_XMax({segment}))"
+        f" - least(ST_XMin({road}), ST_XMin({segment}))"
+    )
+    # Not below the safe span: a pair with a broken line has no span and is kept here.
+    wide = pairs.where(~(span < _SAFE_SPAN_DEGREES)).select(
+        "id", "base_id", "geometry", "base_geometry"
+    )
+    schema = StructType([pairs.schema["id"], pairs.schema["base_id"]])
+
+    def measure(batches):
+        import numpy as np
+        import shapely
+
+        for batch in batches:
+            lines = [
+                shapely.from_wkb(batch[name].map(bytes).to_numpy())
+                for name in ("geometry", "base_geometry")
+            ]
+            zones = line_utm_zones(lines[0])
+            reach = np.zeros(len(batch))
+            for zone in np.unique(zones[zones != 0]):
+                rows = np.flatnonzero(zones == zone)
+                for side in lines:
+                    reach[rows] = np.fmax(
+                        reach[rows], project_to_zone(side[rows], int(zone))[1]
+                    )
+            yield batch.loc[reach > MAX_AREA_EASTING_M, ["id", "base_id"]]
+
+    return wide.mapInPandas(measure, schema)
 
 
 def linking(

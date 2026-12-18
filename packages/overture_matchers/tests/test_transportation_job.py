@@ -126,7 +126,7 @@ def test_linking_passes_the_halo_for_a_wide_search(spark, monkeypatch):
     monkeypatch.setattr(job, "pick_links_by_tile", pick)
     lines = spark.createDataFrame([("a",)], "id string")
     scores = lines.withColumn("subtype", job.F.lit("road"))
-    job.linking(job.ScoringOutput(scores), lines, lines, search_radius_m=200)
+    job.linking(job.ScoringOutput(scores, scores), lines, lines, search_radius_m=200)
     assert seen["halo_m"] == 400
 
 
@@ -201,3 +201,29 @@ def test_a_subtype_without_segments_and_an_empty_input_write_empty_links(
         links = io.read_output(spark, params["outputPath"], "links", job.FEATURE_TYPE)
         assert links.count() == 0
         assert "subtype" in links.columns
+
+
+def test_a_pair_too_wide_to_measure_is_skipped_and_listed(spark, tmp_path, params):
+    """A ferry route 50 degrees of longitude long, with a segment along all of it. The
+    link picker stops the run on such a pair: the job leaves it out and says so."""
+    # A vertex every half degree, as a mapped route has: the picker pads the box of a long
+    # straight edge by how far it bows from the great circle.
+    ferry = LineString([(-71.06 + step / 2, 42.3) for step in range(101)])
+    roads = pq.read_table(params["input"]["segment"]).to_pylist()
+    segments = pq.read_table(params["baseline"]["segment"]).to_pylist()
+    roads.append({"id": "ferry", "geometry": ferry.wkb, "names": None})
+    segments.append(
+        {"id": "ferry-segment", "geometry": ferry.wkb, "names": None, "subtype": "road"}
+    )
+    params["input"] = {"segment": _write(tmp_path / "wide-roads.parquet", roads)}
+    params["baseline"] = {
+        "segment": _write(tmp_path / "wide-segments.parquet", segments)
+    }
+    job.run(spark, RunConfig.for_run(spark, params))
+    run_folder = params["outputPath"]
+    links = io.read_output(spark, run_folder, "links", job.FEATURE_TYPE)
+    assert {row.base_id for row in links.collect()} == {"west", "east"}
+    skipped = io.read_output(spark, run_folder, "skipped", job.FEATURE_TYPE)
+    assert [tuple(row) for row in skipped.collect()] == [
+        ("ferry", "ferry-segment", "road", "too_wide")
+    ]

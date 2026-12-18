@@ -80,6 +80,8 @@ stay accurate as modules grow. Technical detail goes in docs/, not here.
 | `places.job.PlacesMatchingJob` | `place` | [Places job](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_matchers/docs/places.md) |
 | `transportation.job.TransportationMatchingJob` | `segment` | [Transportation job](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_matchers/docs/transportation.md) |
 
+The transportation job matches each `subtype` (road, rail, water) against segments of the same subtype. Its model has labels for roads only, so rail and water links are untested. Pairs with a line too wide to measure, such as an ocean ferry route, are left out and listed in the `skipped` output. The [job page](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_matchers/docs/transportation.md) has the details.
+
 ## Documentation
 
 Technical detail lives in the package's [docs directory](https://github.com/OvertureMaps/matchers/tree/main/packages/overture_matchers/docs), grouped by what the reader needs:
