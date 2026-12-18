@@ -37,8 +37,8 @@ _LINESTRING = shapely.get_type_id(LineString())
 def points_along(line: LineString, distances: np.ndarray) -> np.ndarray:
     """Return the coordinates (n, 2) of the points at ``distances`` along ``line``.
 
-    The same points as ``shapely.line_interpolate_point``, for ``distances`` in ascending
-    order within the line's length, in one pass over the line. Shapely walks the line
+    The points ``shapely.line_interpolate_point`` gives, to within a nanometre, for
+    ``distances`` from 0 to the line's length, in one pass over the line. Shapely walks the line
     from its start for every point, which takes seconds for a line of thousands of
     vertices sampled every few metres.
     """

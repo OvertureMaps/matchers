@@ -37,7 +37,7 @@ The model was trained on labels for roads only. Rail and water are matched with 
 
 | Stage | Output folder | Holds |
 | --- | --- | --- |
-| `pairing` | `pairs/type=segment` | One row per road and nearby segment, with both lines and their evidence columns, before scoring. It is a working table: large, and safe to delete once `scoring` is done. |
+| `pairing` | `pairs/type=segment` | One row per road and nearby segment, with both lines and their evidence columns, before scoring. It is a working table and large. A rerun reads it again, so keep it until the run has finished. |
 | `scoring` | `scores/type=segment` | One row per road and nearby segment, with the model's score, the overlap along both lines and the matcher's version columns. |
 | `scoring` | `skipped/type=segment` | The pairs left out of scoring and link picking, with `id`, `base_id`, `subtype` and a `reason`. See [Lines too wide to measure](#lines-too-wide-to-measure). |
 | `linking` | `links/type=segment` | The accepted links: `id`, `base_id` and the interval along each line (`start`, `end`, `base_start`, `base_end`). A road can link to several segments. |
@@ -46,7 +46,7 @@ Join on `links`, not on `scores`. A high score alone can link a bridge to the st
 
 Workers receive the model from the driver and need no network access.
 
-Before scoring, the job prints how many candidate segments each road has: the number of roads and pairs, and the median, 99th percentile and maximum per road. One road with very many candidates is the usual reason a scoring task runs much longer than the others. Scoring spreads the pairs over `spark.sql.shuffle.partitions` partitions.
+Before scoring, the job prints how many candidate segments each road has: the number of roads and pairs, and the median, 99th percentile and maximum per road. One road with very many candidates is the usual reason a scoring task runs much longer than the others. Scoring spreads the pairs over `spark.sql.shuffle.partitions` partitions, unless they were written in more.
 
 ## Lines too wide to measure
 

@@ -65,7 +65,7 @@ def test_the_job_links_a_street_to_the_segments_along_it(spark, tmp_path, params
     assert found["east"]["end"] == pytest.approx(1.0, abs=0.01)
 
 
-def test_a_rerun_skips_both_stages_and_needs_no_model(
+def test_a_rerun_skips_every_stage_and_needs_no_model(
     spark, tmp_path, params, monkeypatch
 ):
     config = RunConfig.for_run(spark, params)
@@ -226,4 +226,16 @@ def test_a_pair_too_wide_to_measure_is_skipped_and_listed(spark, tmp_path, param
     skipped = io.read_output(spark, run_folder, "skipped", job.FEATURE_TYPE)
     assert [tuple(row) for row in skipped.collect()] == [
         ("ferry", "ferry-segment", "road", "too_wide")
+    ]
+
+
+def test_a_missing_line_does_not_stop_the_too_wide_check(spark):
+    wide = LineString([(-71.06 + step / 2, 42.3) for step in range(101)]).wkb
+    rows = [("no-segment", "a", wide, None), ("no-lines", "b", None, None)]
+    pairs = spark.createDataFrame(
+        rows, "id string, base_id string, geometry binary, base_geometry binary"
+    )
+    # The first pair's road alone is too wide; the second has nothing to measure.
+    assert [tuple(row) for row in job.too_wide_pairs(pairs).collect()] == [
+        ("no-segment", "a")
     ]

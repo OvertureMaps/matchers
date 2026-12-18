@@ -203,7 +203,10 @@ def scoring(
 ) -> ScoringOutput:
     """Score every pair the link picker can measure, and list the others."""
     pairs = paired.pairs
-    too_wide = too_wide_pairs(pairs)
+    # Counted on the pairs as written: counting after the joins below would run them.
+    written_partitions = pairs.rdd.getNumPartitions()
+    # A few rows, read by both joins: kept, and sent whole to every task.
+    too_wide = F.broadcast(too_wide_pairs(pairs).cache())
     skipped = (
         pairs.join(too_wide, on=["id", "base_id"], how="left_semi")
         .select("id", "base_id", "subtype")
@@ -214,7 +217,7 @@ def scoring(
     # are: a few can hold most of the pairs. Spread them evenly before scoring, unless
     # they are in more partitions already.
     partitions = pairs.sparkSession.conf.get("spark.sql.shuffle.partitions", "200")
-    if partitions.isdigit() and int(partitions) > pairs.rdd.getNumPartitions():
+    if partitions.isdigit() and int(partitions) > written_partitions:
         pairs = pairs.repartition(int(partitions))
     return ScoringOutput(
         score_nearby_pairs(
@@ -254,8 +257,9 @@ def too_wide_pairs(pairs: DataFrame) -> DataFrame:
         f"greatest(ST_XMax({road}), ST_XMax({segment}))"
         f" - least(ST_XMin({road}), ST_XMin({segment}))"
     )
-    # Not below the safe span: a pair with a broken line has no span and is kept here.
-    wide = pairs.where(~(span < _SAFE_SPAN_DEGREES)).select(
+    # A pair with no line on either side has no span and can't be too wide. With one line
+    # missing the span is the other's, and ``measure`` takes the missing one as no reach.
+    wide = pairs.where(span >= _SAFE_SPAN_DEGREES).select(
         "id", "base_id", "geometry", "base_geometry"
     )
     schema = StructType([pairs.schema["id"], pairs.schema["base_id"]])
@@ -266,7 +270,12 @@ def too_wide_pairs(pairs: DataFrame) -> DataFrame:
 
         for batch in batches:
             lines = [
-                shapely.from_wkb(batch[name].map(bytes).to_numpy())
+                shapely.from_wkb(
+                    np.array(
+                        [None if wkb is None else bytes(wkb) for wkb in batch[name]],
+                        dtype=object,
+                    )
+                )
                 for name in ("geometry", "base_geometry")
             ]
             zones = line_utm_zones(lines[0])
