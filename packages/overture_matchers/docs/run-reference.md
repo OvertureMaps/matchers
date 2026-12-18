@@ -18,6 +18,8 @@ Params keep the Scala matchers' argument names, so Scala argument sets work unch
 | `modelJar` | Places only | The `places-matcher-model` jar. |
 | `modelTestsJar` | No | Places only. The model's `-tests` jar, which holds the reference dataset. The `metrics` stage reads the reference dataset from this jar when the param is set, and from `modelJar` otherwise. |
 | `blockingResolution` | No | Places only. The quadkey zoom, from 1 to 23, for `blocking_keys` and `signature`. Defaults to 16. |
+| `modelPath` | No | Transportation only. A folder holding the road model's `spark_model.json` and `spark_manifest.json`. When the param is unset, the job downloads the model that overture-transportation-matcher pins. |
+| `searchRadiusM` | No | Transportation only. How far from a road to look for segments, in metres. Defaults to 50. |
 | `embeddingsCacheTable` | No | Places only. Table holding name and taxonomy embeddings, with `field_type`, `input_hash` and `embedding` columns. Required when the scoring model uses cosine similarity features. |
 | `previousMetricsPath` | No | A previous run's metrics. Places only. The `metrics` stage compares this run's score features against them. When the param is unset, that comparison is skipped. |
 

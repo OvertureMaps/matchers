@@ -1,0 +1,14 @@
+{
+  "version": "22bbe5a9efe1",
+  "base": "https://pub-1960acc8b68148ac82da2fd033be804f.r2.dev/transportation/road-matching/models",
+  "files": {
+    "spark_model.json": {
+      "bytes": 1553313,
+      "sha256": "8a1fb0ec8ae21a668d80ea1b2b0f14ec5df4dd4ee90d9a1af35c0d6cd9073b0f"
+    },
+    "spark_manifest.json": {
+      "bytes": 5008,
+      "sha256": "9eaebdb31fe3b326d38d3bfd55cbf92908635d669667d9c8aee2fc16e69c4b08"
+    }
+  }
+}

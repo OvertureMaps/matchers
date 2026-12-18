@@ -35,6 +35,8 @@ _PARAM_FIELDS = {
     "modelJar": "model_jar",
     "modelTestsJar": "model_tests_jar",
     "blockingResolution": "blocking_resolution",
+    "modelPath": "model_path",
+    "searchRadiusM": "search_radius_m",
 }
 _REQUIRED = ("output_path", "input", "baseline", "provider")
 _BOOLS = ("match_history", "output_debug")
@@ -61,6 +63,17 @@ def _parse_blocking_resolution(value: Any) -> int:
                 return resolution
     raise ValueError(
         f"blockingResolution must be an integer from 1 to 23, got {value!r}"
+    )
+
+
+def _parse_search_radius(value: Any) -> float:
+    if not isinstance(value, bool) and isinstance(value, (int, float, str)):
+        with contextlib.suppress(ValueError):
+            radius = float(value)
+            if 0 < radius < float("inf"):
+                return radius
+    raise ValueError(
+        f"searchRadiusM must be a positive number of metres, got {value!r}"
     )
 
 
@@ -124,6 +137,11 @@ class RunConfig:
             dataset. Only places metrics read it.
         blocking_resolution: Quadkey zoom (1 to 23) for ``blocking_keys`` and
             ``signature`` in places setup. Places defaults to 16 when unset.
+        model_path: A folder holding the road model's ``spark_model.json`` and
+            ``spark_manifest.json``. Transportation only, which downloads its
+            pinned model when unset.
+        search_radius_m: How far from a road to look for segments, in metres.
+            Transportation only, which defaults to 50 when unset.
     """
 
     output_path: str
@@ -139,6 +157,8 @@ class RunConfig:
     model_jar: str | None = None
     model_tests_jar: str | None = None
     blocking_resolution: int | None = None
+    model_path: str | None = None
+    search_radius_m: float | None = None
 
     @classmethod
     def from_params(cls, params: dict[str, Any]) -> RunConfig:
@@ -155,7 +175,12 @@ class RunConfig:
         if missing:
             raise ValueError(f"missing required params: {missing}")
         values["output_path"] = rewrite_s3_to_s3a(values["output_path"].rstrip("/"))
-        for field in ("previous_metrics_path", "model_jar", "model_tests_jar"):
+        for field in (
+            "previous_metrics_path",
+            "model_jar",
+            "model_tests_jar",
+            "model_path",
+        ):
             if field in values:
                 values[field] = rewrite_s3_to_s3a(values[field])
         for field in _BOOLS:
@@ -165,6 +190,10 @@ class RunConfig:
             values["blocking_resolution"] = _parse_blocking_resolution(
                 values["blocking_resolution"]
             )
+        if "search_radius_m" in values:
+            values["search_radius_m"] = _parse_search_radius(values["search_radius_m"])
+        if "model_path" in values:
+            values["model_path"] = values["model_path"].rstrip("/")
         for field in _PATH_MAPS:
             values[field] = _parse_path_map(field, values[field])
         return cls(**values)

@@ -69,6 +69,7 @@ stay accurate as modules grow. Technical detail goes in docs/, not here.
 | `prematch` | Pairs accepted before blocking and scoring, such as history matches. |
 | `sketches` | Readers for the Spark sketches that ship in a model jar. |
 | `places` | The places matcher. |
+| `transportation` | The transportation job, which runs the road matcher from overture-transportation-matcher on the shared run plumbing. |
 
 `core` is the run plumbing every theme shares. Each theme has its own subpackage with a `job` module.
 
@@ -77,6 +78,9 @@ stay accurate as modules grow. Technical detail goes in docs/, not here.
 | Job | Feature types | Detail |
 | --- | --- | --- |
 | `places.job.PlacesMatchingJob` | `place` | [Places job](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_matchers/docs/places.md) |
+| `transportation.job.TransportationMatchingJob` | `segment` | [Transportation job](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_matchers/docs/transportation.md) |
+
+The transportation job matches each `subtype` (road, rail, water) against segments of the same subtype. Its model has labels for roads only, so rail and water links are untested. Pairs with a line too wide to measure, such as an ocean ferry route, are left out and listed in the `skipped` output. The [job page](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_matchers/docs/transportation.md) has the details.
 
 ## Documentation
 
