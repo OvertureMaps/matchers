@@ -34,6 +34,27 @@ to a calibrated probability of 0.5. The published refit includes the test
 tiles and has no independent holdout. The training script's `--evaluate`
 reproduces the 851-pair tile evaluation above.
 
+### Compared with simple geometric rules
+
+The same 851 held-out pairs, 450 of them matches, scored by rules that use one or two
+geometric measures. Each rule's threshold is the one with the best F1 on the human
+development pairs.
+
+| Rule | Precision | Recall | Wrong | Missed |
+|---|---|---|---|---|
+| The model | 94.5% | 92.4% | 24 | 34 |
+| Mean distance at most 7.2 m and heading within 28 degrees | 72.0% | 97.8% | 171 | 10 |
+| 15 m buffer overlap of at least 0.60 | 68.9% | 99.6% | 202 | 2 |
+| Mean distance at most 6.8 m | 68.5% | 99.1% | 205 | 4 |
+| Hausdorff distance at most 10.8 m | 66.8% | 96.7% | 216 | 15 |
+| Every pair a match | 52.9% | 100% | 401 | 0 |
+
+The rules find nearly every match and accept about seven times as many wrong pairs as
+the model. Labelled pairs are candidates near each other, so these are the hard cases:
+a parallel street, the other carriageway, a ramp beside its motorway. A distance rule
+can't tell those from a match, and the model's other features can. The comparison is of
+pair scores only. It doesn't measure the link picker, which removes further wrong pairs.
+
 ## Limits
 
 - One person labelled all 4,902 human pairs, so the labels carry one
