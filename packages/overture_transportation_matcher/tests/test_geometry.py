@@ -5,7 +5,8 @@
 import math
 
 import numpy as np
-from shapely import LineString
+import shapely
+from shapely import LineString, MultiLineString
 
 from overture_transportation_matcher.geometry import (
     MAX_DISTANCE_METERS,
@@ -16,6 +17,7 @@ from overture_transportation_matcher.geometry import (
     compute_perpendicular_offset_batch,
     compute_sinuosity,
     percentile_sorted,
+    points_along,
 )
 
 LINE = LineString([(0, 0), (100, 0)])
@@ -59,3 +61,23 @@ def test_no_alignment_means_nothing_is_known_where_the_overlap_ends():
         "endpoint_heading_divergence",
     }
     assert all(math.isnan(value) for value in features.values())
+
+
+def test_points_along_a_line_match_shapely():
+    # Repeated vertices, a sharp turn, and distances at both ends and on vertices.
+    line = LineString(
+        [(0, 0), (30, 0), (30, 0), (30, 40), (30, 40), (-5, 41.5), (-5, 0)]
+    )
+    distances = np.concatenate([np.linspace(0, line.length, 500), [30.0, 70.0]])
+    distances.sort()
+    expected = shapely.get_coordinates(shapely.line_interpolate_point(line, distances))
+    np.testing.assert_allclose(points_along(line, distances), expected, atol=1e-9)
+    np.testing.assert_array_equal(points_along(line, np.array([0.0])), [[0, 0]])
+    np.testing.assert_array_equal(
+        points_along(line, np.array([line.length])), [[-5, 0]]
+    )
+
+
+def test_points_along_several_lines_are_left_to_shapely():
+    lines = MultiLineString([[(0, 0), (10, 0)], [(20, 0), (30, 0)]])
+    np.testing.assert_array_equal(points_along(lines, np.array([5.0])), [[5, 0]])

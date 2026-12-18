@@ -31,6 +31,31 @@ _HEADING_LOOK_AHEAD_M = 10.0
 _CONTINUATION_MIN_DOT = 0.5
 
 
+_LINESTRING = shapely.get_type_id(LineString())
+
+
+def points_along(line: LineString, distances: np.ndarray) -> np.ndarray:
+    """Return the coordinates (n, 2) of the points at ``distances`` along ``line``.
+
+    The same points as ``shapely.line_interpolate_point``, for ``distances`` in ascending
+    order within the line's length, in one pass over the line. Shapely walks the line
+    from its start for every point, which takes seconds for a line of thousands of
+    vertices sampled every few metres.
+    """
+    if shapely.get_type_id(line) != _LINESTRING:
+        return get_coordinates(shapely.line_interpolate_point(line, distances))
+    coords = get_coordinates(line)
+    steps = np.hypot(*np.diff(coords, axis=0).T)
+    ends = np.cumsum(steps)
+    # The edge each distance falls on: the first whose end is at or past it.
+    edge = np.minimum(np.searchsorted(ends, distances, side="left"), len(steps) - 1)
+    before = ends[edge] - steps[edge]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        share = np.where(steps[edge] > 0, (distances - before) / steps[edge], 0.0)
+    share = np.clip(share, 0.0, 1.0)[:, None]
+    return coords[edge] + share * (coords[edge + 1] - coords[edge])
+
+
 def percentile_sorted(sorted_values: np.ndarray, q: float) -> float:
     """Return ``np.percentile(values, q)`` for sorted, finite float64 values, bit for bit.
 
@@ -131,8 +156,7 @@ def compute_heading_consistency(
         coords = get_coordinates(line)
         return compute_heading_consistency_numba(coords) if len(coords) >= 3 else 1.0
     distances = np.linspace(0, length, max(3, int(length / sample_interval)))
-    samples = shapely.line_interpolate_point(line, distances)
-    return compute_heading_consistency_numba(get_coordinates(samples))
+    return compute_heading_consistency_numba(points_along(line, distances))
 
 
 def compute_sinuosity(line: LineString) -> float:
@@ -178,7 +202,7 @@ def compute_edge_distance_rmse(
 
     def distances(line: LineString, length: float, other: LineString) -> np.ndarray:
         along = np.linspace(0, length, max(3, int(length / sample_interval)))
-        return shapely.distance(shapely.line_interpolate_point(line, along), other)
+        return shapely.distance(shapely.points(points_along(line, along)), other)
 
     both = np.concatenate(
         [distances(line_a, length_a, line_b), distances(line_b, length_b, line_a)]
@@ -227,14 +251,15 @@ def compute_perpendicular_offset_batch(
     if len(usable):
         lengths = shapely.length(lines[usable])
         counts = np.maximum(3, (lengths / sample_interval).astype(int))
-        along = np.concatenate(
-            [
-                np.linspace(0, length, n)
-                for length, n in zip(lengths, counts, strict=False)
-            ]
-        )
-        samples = shapely.line_interpolate_point(
-            np.repeat(lines[usable], counts), along
+        samples = shapely.points(
+            np.concatenate(
+                [
+                    points_along(line, np.linspace(0, length, n))
+                    for line, length, n in zip(
+                        lines[usable], lengths, counts, strict=False
+                    )
+                ]
+            )
         )
         offsets = shapely.distance(samples, np.repeat(anchors[usable], counts))
         ends = np.cumsum(counts)
