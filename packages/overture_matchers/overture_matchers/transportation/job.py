@@ -8,8 +8,8 @@ Run locally with ``python -m overture_matchers.transportation.job <params.json>`
 from __future__ import annotations
 
 import json
-import logging
 import sys
+from collections.abc import Callable
 from typing import TYPE_CHECKING, NamedTuple
 
 from overture_spark.hadoop_fs import read_text
@@ -37,8 +37,6 @@ from overture_matchers.core.stages import run_stage
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
 
-_LOG = logging.getLogger(__name__)
-
 FEATURE_TYPE = "segment"
 THEME = "transportation"
 
@@ -51,7 +49,6 @@ _PICKER_COLUMNS = (
     "base_geometry",
     "class",
     "base_class",
-    "base_subtype",
     "subtype",
     "oneway",
     "base_oneway",
@@ -116,7 +113,8 @@ def subtypes_of(roads: DataFrame) -> list[str]:
     if "subtype" not in roads.columns:
         return [ROAD_SUBTYPE]
     subtype = F.coalesce(F.col("subtype"), F.lit(ROAD_SUBTYPE))
-    return sorted(row[0] for row in roads.select(subtype).distinct().collect())
+    found = sorted(row[0] for row in roads.select(subtype).distinct().collect())
+    return found or [ROAD_SUBTYPE]  # an empty input still writes its empty outputs
 
 
 def of_subtype(table: DataFrame, subtype: str, name: str) -> DataFrame:
@@ -138,7 +136,7 @@ def of_subtype(table: DataFrame, subtype: str, name: str) -> DataFrame:
     return table.where(own).drop("subtype")
 
 
-def by_subtype(roads: DataFrame, function) -> DataFrame:
+def by_subtype(roads: DataFrame, function: Callable[[str], DataFrame]) -> DataFrame:
     """Return the union of ``function(subtype)`` over the roads' subtypes."""
     result = None
     for subtype in subtypes_of(roads):
@@ -192,9 +190,10 @@ def scoring(
     """Score every pair."""
     pairs = paired.pairs
     # The pairs' files follow the spatial join's partitions, which follow where the roads
-    # are: a few can hold most of the pairs. Spread them evenly before scoring.
+    # are: a few can hold most of the pairs. Spread them evenly before scoring, unless
+    # they are in more partitions already.
     partitions = pairs.sparkSession.conf.get("spark.sql.shuffle.partitions", "200")
-    if partitions.isdigit():
+    if partitions.isdigit() and int(partitions) > pairs.rdd.getNumPartitions():
         pairs = pairs.repartition(int(partitions))
     return ScoringOutput(
         score_nearby_pairs(
@@ -223,10 +222,13 @@ def linking(
     search_radius_m: float = SEARCH_RADIUS_M,
 ) -> LinkingOutput:
     """Pick the links that fit together across each subtype's network."""
+    scores = scored.scores
+    if "subtype" not in scores.columns:  # scores written before the job read subtypes
+        scores = scores.withColumn("subtype", F.lit(ROAD_SUBTYPE))
 
     def links(subtype: str) -> DataFrame:
         return pick_links_by_tile(
-            scored.scores.where(F.col("subtype") == F.lit(subtype)).drop("subtype"),
+            scores.where(F.col("subtype") == F.lit(subtype)).drop("subtype"),
             roads=of_subtype(roads, subtype, "input"),
             segments=of_subtype(segments, subtype, "baseline"),
             halo_m=halo_m(search_radius_m),
@@ -256,7 +258,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         search_radius_m=search_radius_m,
     )
     if not io.stage_is_done(spark, config.output_path, scoring.__name__, FEATURE_TYPE):
-        _LOG.info("candidate segments per road: %s", candidate_counts(paired.pairs))
+        print(f"Candidate segments per road: {candidate_counts(paired.pairs)}")
     scored = run_stage(
         spark, config, FEATURE_TYPE, scoring, paired, model_json, manifest_json
     )

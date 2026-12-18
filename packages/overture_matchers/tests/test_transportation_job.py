@@ -172,3 +172,32 @@ def test_a_subtype_needs_the_segments_subtype_column(spark, tmp_path, mixed_para
     mixed_params["baseline"] = {"segment": _write(tmp_path / "plain.parquet", segments)}
     with pytest.raises(ValueError, match="'rail' lines"):
         job.run(spark, RunConfig.for_run(spark, mixed_params))
+
+
+def test_a_subtype_without_segments_and_an_empty_input_write_empty_links(
+    spark, tmp_path, mixed_params
+):
+    """A water line with no water segment gets no pairs, and an input with a subtype
+    column and no rows has no subtype to run: both still write their outputs."""
+    ferry = LineString([(-71.06, 42.35), (-71.056, 42.35)])
+    rows = [{"id": "ferry", "geometry": ferry.wkb, "subtype": "water"}]
+    for name, lines in (("water", rows), ("empty", rows[:0])):
+        table = pa.Table.from_pylist(
+            lines,
+            schema=pa.schema(
+                [
+                    ("id", pa.string()),
+                    ("geometry", pa.binary()),
+                    ("subtype", pa.string()),
+                ]
+            ),
+        )
+        pq.write_table(table, tmp_path / f"{name}.parquet")
+        params = mixed_params | {
+            "outputPath": str(tmp_path / f"run-{name}"),
+            "input": {"segment": str(tmp_path / f"{name}.parquet")},
+        }
+        job.run(spark, RunConfig.for_run(spark, params))
+        links = io.read_output(spark, params["outputPath"], "links", job.FEATURE_TYPE)
+        assert links.count() == 0
+        assert "subtype" in links.columns

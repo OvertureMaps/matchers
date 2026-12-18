@@ -31,7 +31,7 @@ Either table can have Overture's `subtype` (`road`, `rail` or `water`). A line w
 
 When the input has rail or water lines, the baseline needs the `subtype` column, and the job stops if it has none.
 
-The model was trained on labels for roads only. Rail and water are matched with the same model and have no labels: on 706 rail lines whose segment was known and whose geometry was nearly the same, it found 705. Treat those links as untested where the two geometries differ, and in rail yards.
+The model was trained on labels for roads only. Rail and water are matched with the same model and have no labels, so treat those links as untested.
 
 ## Stages and outputs
 
@@ -45,4 +45,4 @@ Join on `links`, not on `scores`. A high score alone can link a bridge to the st
 
 Workers receive the model from the driver and need no network access.
 
-Before scoring, the job logs how many candidate segments each road has: the number of roads and pairs, and the median, 99th percentile and maximum per road. One road with very many candidates is the usual reason a scoring task runs much longer than the others. Scoring spreads the pairs over `spark.sql.shuffle.partitions` partitions.
+Before scoring, the job prints how many candidate segments each road has: the number of roads and pairs, and the median, 99th percentile and maximum per road. One road with very many candidates is the usual reason a scoring task runs much longer than the others. Scoring spreads the pairs over `spark.sql.shuffle.partitions` partitions.
