@@ -47,6 +47,14 @@ def test_the_job_links_a_street_to_the_segments_along_it(spark, tmp_path, params
     params_file.write_text(json.dumps(params))
     run_local(job.run, str(params_file), spark=spark)
     run_folder = params["outputPath"]
+    pairs = io.read_output(spark, run_folder, "pairs", job.FEATURE_TYPE)
+    assert job.candidate_counts(pairs) == {
+        "roads": 1,
+        "pairs": 2,
+        "median": 2,
+        "p99": 2,
+        "max": 2,
+    }
     scores = io.read_output(spark, run_folder, "scores", job.FEATURE_TYPE)
     assert {row.base_id for row in scores.collect()} == {"west", "east"}
     links = io.read_output(spark, run_folder, "links", job.FEATURE_TYPE)

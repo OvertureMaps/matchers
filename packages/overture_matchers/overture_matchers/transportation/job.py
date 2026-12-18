@@ -8,6 +8,7 @@ Run locally with ``python -m overture_matchers.transportation.job <params.json>`
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -36,6 +37,8 @@ from overture_matchers.core.stages import run_stage
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
 
+_LOG = logging.getLogger(__name__)
+
 FEATURE_TYPE = "segment"
 THEME = "transportation"
 
@@ -52,6 +55,12 @@ _PICKER_COLUMNS = (
     "oneway",
     "base_oneway",
 )
+
+
+class PairingOutput(NamedTuple):
+    """Every road with each segment near it, before scoring."""
+
+    pairs: DataFrame
 
 
 class ScoringOutput(NamedTuple):
@@ -97,15 +106,47 @@ def load_model(spark: SparkSession, model_path: str | None) -> tuple[str, str]:
     return model_json, manifest_json
 
 
+def pairing(
+    roads: DataFrame, segments: DataFrame, search_radius_m: float = SEARCH_RADIUS_M
+) -> PairingOutput:
+    """Pair each road with the segments near it.
+
+    The pairs are a stage output of their own so that scoring, the costly step, starts
+    from a written table: it doesn't inherit the spatial join's query plan or its
+    partitions, and a rerun after a failed scoring stage doesn't repeat the join.
+    """
+    return PairingOutput(find_nearby_pairs(roads, segments, radius_m=search_radius_m))
+
+
+def candidate_counts(pairs: DataFrame) -> dict[str, float]:
+    """Return how many segments a road is paired with: the spread over the roads.
+
+    One road with very many candidates, such as a long line through a dense area, is the
+    usual reason a scoring task runs far longer than the rest.
+    """
+    per_road = pairs.groupBy("id").count()
+    row = per_road.agg(
+        F.count("*").alias("roads"),
+        F.sum("count").alias("pairs"),
+        F.expr("percentile_approx(`count`, 0.5)").alias("median"),
+        F.expr("percentile_approx(`count`, 0.99)").alias("p99"),
+        F.max("count").alias("max"),
+    ).first()
+    return {
+        name: (row[name] or 0) for name in ("roads", "pairs", "median", "p99", "max")
+    }
+
+
 def scoring(
-    roads: DataFrame,
-    segments: DataFrame,
-    model_json: str,
-    manifest_json: str,
-    search_radius_m: float = SEARCH_RADIUS_M,
+    paired: PairingOutput, model_json: str, manifest_json: str
 ) -> ScoringOutput:
-    """Pair each road with the segments near it and score every pair."""
-    pairs = find_nearby_pairs(roads, segments, radius_m=search_radius_m)
+    """Score every pair."""
+    pairs = paired.pairs
+    # The pairs' files follow the spatial join's partitions, which follow where the roads
+    # are: a few can hold most of the pairs. Spread them evenly before scoring.
+    partitions = pairs.sparkSession.conf.get("spark.sql.shuffle.partitions", "200")
+    if partitions.isdigit():
+        pairs = pairs.repartition(int(partitions))
     return ScoringOutput(
         score_nearby_pairs(
             pairs,
@@ -154,16 +195,19 @@ def run(spark: SparkSession, config: RunConfig) -> None:
     else:
         model_json, manifest_json = load_model(spark, config.model_path)
     search_radius_m = config.search_radius_m or SEARCH_RADIUS_M
-    scored = run_stage(
+    paired = run_stage(
         spark,
         config,
         FEATURE_TYPE,
-        scoring,
+        pairing,
         roads,
         segments,
-        model_json,
-        manifest_json,
         search_radius_m=search_radius_m,
+    )
+    if not io.stage_is_done(spark, config.output_path, scoring.__name__, FEATURE_TYPE):
+        _LOG.info("candidate segments per road: %s", candidate_counts(paired.pairs))
+    scored = run_stage(
+        spark, config, FEATURE_TYPE, scoring, paired, model_json, manifest_json
     )
     run_stage(
         spark,
@@ -178,7 +222,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
 
 
 class TransportationMatchingJob(SparkSedonaJob):
-    """The two-stage road matching job."""
+    """The three-stage road matching job."""
 
     def execute_job(self) -> None:
         """Run with the job params."""

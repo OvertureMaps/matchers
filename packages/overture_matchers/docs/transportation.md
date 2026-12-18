@@ -1,6 +1,6 @@
 # Transportation job
 
-`overture_matchers.transportation.job.TransportationMatchingJob` links road lines to Overture transportation segments. The matching itself is in the [overture-transportation-matcher](../../overture_transportation_matcher/README.md) package. This job reads the inputs, runs the matcher's Spark functions as two resumable stages and writes the run folder.
+`overture_matchers.transportation.job.TransportationMatchingJob` links road lines to Overture transportation segments. The matching itself is in the [overture-transportation-matcher](../../overture_transportation_matcher/README.md) package. This job reads the inputs, runs the matcher's Spark functions as three resumable stages and writes the run folder.
 
 Install the `transportation` extra to run it:
 
@@ -29,9 +29,12 @@ Both tables are parquet with a unique `id` and a `geometry` LineString in longit
 
 | Stage | Output folder | Holds |
 | --- | --- | --- |
+| `pairing` | `pairs/type=segment` | One row per road and nearby segment, with both lines and their evidence columns, before scoring. It is a working table: large, and safe to delete once `scoring` is done. |
 | `scoring` | `scores/type=segment` | One row per road and nearby segment, with the model's score, the overlap along both lines and the matcher's version columns. |
 | `linking` | `links/type=segment` | The accepted links: `id`, `base_id` and the interval along each line (`start`, `end`, `base_start`, `base_end`). A road can link to several segments. |
 
 Join on `links`, not on `scores`. A high score alone can link a bridge to the street under it, and the `linking` stage resolves such competing pairs across the network.
 
 Workers receive the model from the driver and need no network access.
+
+Before scoring, the job logs how many candidate segments each road has: the number of roads and pairs, and the median, 99th percentile and maximum per road. One road with very many candidates is the usual reason a scoring task runs much longer than the others. Scoring spreads the pairs over `spark.sql.shuffle.partitions` partitions.
