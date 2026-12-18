@@ -1415,10 +1415,24 @@ def sedona_session(
         # join, even of a few hundred rows, takes a 32 MB page, kept until Spark cleans the
         # broadcast up. Late in the run, building one more broadcast ran out of heap.
         .config("spark.buffer.pageSize", "1m")
+        # A JVM for many tiny jobs on a small runner: the C1 compiler only (C2 spends more
+        # CPU optimizing than these short jobs get back) and the serial collector (no GC
+        # threads competing with the other workers' JVMs).
+        .config(
+            "spark.driver.extraJavaOptions",
+            "-XX:TieredStopAtLevel=1 -XX:+UseSerialGC",
+        )
         .config("spark.sql.warehouse.dir", str(warehouse))
     )
     with _one_session_start_at_a_time():
         spark = spark.getOrCreate()
+    # spark.jars.packages also puts the Sedona and GeoTools jars (115 MB) on every Python
+    # worker's sys.path, and each task then re-reads their zip directories
+    # (importlib.invalidate_caches in pyspark's worker.main), which was most of the
+    # workers' CPU time in these tests. No Python code is imported from the jars: the JVM
+    # still loads them, and Sedona's Python API is the installed apache-sedona package.
+    # pyspark has no public way to do this.
+    spark.sparkContext._python_includes.clear()
     return SedonaContext.create(spark)
 
 
