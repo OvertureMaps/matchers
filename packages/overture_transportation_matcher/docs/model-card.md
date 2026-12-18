@@ -1,6 +1,6 @@
 # Road matching model
 
-The pinned XGBoost model v1.2 (`d4af531da0fb`) estimates whether two lines
+The pinned XGBoost model v1.2 (`22bbe5a9efe1`) estimates whether two lines
 represent the same road along their overlap. Each score depends only on that pair.
 For a GERS join, use the [link picker](reference.md#scores-and-links). It checks
 junctions and resolves competing matches across the network.
