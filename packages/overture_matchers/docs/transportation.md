@@ -17,7 +17,7 @@ The job takes the [shared params](run-reference.md#job-params). `input` and `bas
 | `input` | The road lines to match, under the `segment` key. |
 | `baseline` | The Overture segments, under the `segment` key. |
 | `modelPath` | A folder holding `spark_model.json` and `spark_manifest.json`, read through Hadoop, so it can be on S3. When unset, the driver downloads the model that overture-transportation-matcher pins and checks its SHA-256. |
-| `searchRadiusM` | How far from a road to look for segments, in metres. Defaults to 50. |
+| `searchRadiusM` | How far from a road to look for segments, in metres. Defaults to 50. Above 125, the job widens the link picker's halo to twice the radius, which the picker needs to see every candidate of a road. |
 
 The job does not read `provider` or the places-only params.
 

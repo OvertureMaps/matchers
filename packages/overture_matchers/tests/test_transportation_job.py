@@ -100,3 +100,21 @@ def test_transportation_params():
     for bad in ("0", "-5", "wide", True):
         with pytest.raises(ValueError, match="searchRadiusM"):
             RunConfig.from_params(base | {"searchRadiusM": bad})
+
+
+def test_the_halo_is_at_least_twice_the_search_radius():
+    assert job.halo_m(50) == 250
+    assert job.halo_m(125) == 250
+    assert job.halo_m(200) == 400
+
+
+def test_linking_passes_the_halo_for_a_wide_search(monkeypatch):
+    seen = {}
+
+    def pick(scores, **kwargs):
+        seen.update(kwargs)
+        return scores
+
+    monkeypatch.setattr(job, "pick_links_by_tile", pick)
+    job.linking(job.ScoringOutput("scores"), "roads", "segments", search_radius_m=200)
+    assert seen["halo_m"] == 400

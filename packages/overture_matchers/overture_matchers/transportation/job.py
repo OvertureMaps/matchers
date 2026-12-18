@@ -24,6 +24,7 @@ from overture_transportation_matcher.spark import (
     pick_links_by_tile,
     score_nearby_pairs,
 )
+from overture_transportation_matcher.tiles import DEFAULT_HALO_M
 from pyspark.sql import functions as F
 from pyspark.sql.types import BinaryType
 
@@ -115,12 +116,30 @@ def scoring(
     )
 
 
+def halo_m(search_radius_m: float) -> float:
+    """Return the link picker's halo for a search radius.
+
+    The picker needs a halo of at least twice the radius the pairs were found with, so
+    that a tile sees every candidate of the roads it decides. Its default covers radii
+    up to half of it.
+    """
+    return max(DEFAULT_HALO_M, 2 * search_radius_m)
+
+
 def linking(
-    scored: ScoringOutput, roads: DataFrame, segments: DataFrame
+    scored: ScoringOutput,
+    roads: DataFrame,
+    segments: DataFrame,
+    search_radius_m: float = SEARCH_RADIUS_M,
 ) -> LinkingOutput:
     """Pick the links that fit together across each network."""
     return LinkingOutput(
-        pick_links_by_tile(scored.scores, roads=roads, segments=segments)
+        pick_links_by_tile(
+            scored.scores,
+            roads=roads,
+            segments=segments,
+            halo_m=halo_m(search_radius_m),
+        )
     )
 
 
@@ -134,6 +153,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         model_json = manifest_json = ""  # the stage is skipped and reads neither
     else:
         model_json, manifest_json = load_model(spark, config.model_path)
+    search_radius_m = config.search_radius_m or SEARCH_RADIUS_M
     scored = run_stage(
         spark,
         config,
@@ -143,9 +163,18 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         segments,
         model_json,
         manifest_json,
-        search_radius_m=config.search_radius_m or SEARCH_RADIUS_M,
+        search_radius_m=search_radius_m,
     )
-    run_stage(spark, config, FEATURE_TYPE, linking, scored, roads, segments)
+    run_stage(
+        spark,
+        config,
+        FEATURE_TYPE,
+        linking,
+        scored,
+        roads,
+        segments,
+        search_radius_m=search_radius_m,
+    )
 
 
 class TransportationMatchingJob(SparkSedonaJob):
