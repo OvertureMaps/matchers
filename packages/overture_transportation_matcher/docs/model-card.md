@@ -55,6 +55,27 @@ a parallel street, the other carriageway, a ramp beside its motorway. A distance
 can't tell those from a match, and the model's other features can. The comparison is of
 pair scores only. It doesn't measure the link picker, which removes further wrong pairs.
 
+### Trading precision for recall
+
+The defaults favor precision. A use that needs nearly every match, and can review or
+filter afterwards, should lower the score threshold and read the scored pairs, not the
+picked links. On the same 851 pairs the model stays well ahead of the simple rules at
+the recall they reach:
+
+| Raw score at least | Precision | Recall | Wrong | Missed |
+|---|---|---|---|---|
+| 0.9 | 99.4% | 71.1% | 2 | 130 |
+| 0.7 | 97.1% | 88.4% | 12 | 52 |
+| 0.5, the default | 94.5% | 92.4% | 24 | 34 |
+| 0.3 | 91.4% | 97.1% | 41 | 13 |
+| 0.2 | 90.0% | 98.0% | 49 | 9 |
+| 0.1 | 86.7% | 98.9% | 68 | 5 |
+| 0.05 | 81.7% | 99.3% | 100 | 3 |
+
+At the 97.8% recall of the best simple rule, the model accepts 47 wrong pairs where
+the rule accepts 171. These thresholds are on the raw score of this development fit,
+measured on 851 pairs, so treat the lower rows as rough.
+
 ## Limits
 
 - One person labelled all 4,902 human pairs, so the labels carry one
