@@ -52,9 +52,14 @@ _PICKER_COLUMNS = (
     "class",
     "base_class",
     "base_subtype",
+    "subtype",
     "oneway",
     "base_oneway",
 )
+
+
+# The subtype of a line that gives none, and of every line in a table without the column.
+ROAD_SUBTYPE = "road"
 
 
 class PairingOutput(NamedTuple):
@@ -106,16 +111,60 @@ def load_model(spark: SparkSession, model_path: str | None) -> tuple[str, str]:
     return model_json, manifest_json
 
 
+def subtypes_of(roads: DataFrame) -> list[str]:
+    """Return the subtypes the roads have, a road for a line that gives none."""
+    if "subtype" not in roads.columns:
+        return [ROAD_SUBTYPE]
+    subtype = F.coalesce(F.col("subtype"), F.lit(ROAD_SUBTYPE))
+    return sorted(row[0] for row in roads.select(subtype).distinct().collect())
+
+
+def of_subtype(table: DataFrame, subtype: str, name: str) -> DataFrame:
+    """Return the lines of one subtype, without the column.
+
+    The matcher works on one network at a time: it takes every line it is given as part
+    of it, and drops segments whose subtype isn't a road. So each subtype is matched on
+    its own, as if it were the only one: a railway is never paired with the road beside
+    it, and a level crossing doesn't split the road.
+    """
+    if "subtype" not in table.columns:
+        if subtype != ROAD_SUBTYPE:
+            raise ValueError(
+                f"the input has {subtype!r} lines, and the {name} have no subtype column "
+                "to find theirs by"
+            )
+        return table
+    own = F.coalesce(F.col("subtype"), F.lit(ROAD_SUBTYPE)) == F.lit(subtype)
+    return table.where(own).drop("subtype")
+
+
+def by_subtype(roads: DataFrame, function) -> DataFrame:
+    """Return the union of ``function(subtype)`` over the roads' subtypes."""
+    result = None
+    for subtype in subtypes_of(roads):
+        part = function(subtype).withColumn("subtype", F.lit(subtype))
+        result = part if result is None else result.unionByName(part)
+    return result
+
+
 def pairing(
     roads: DataFrame, segments: DataFrame, search_radius_m: float = SEARCH_RADIUS_M
 ) -> PairingOutput:
-    """Pair each road with the segments near it.
+    """Pair each road with the segments of its subtype near it.
 
     The pairs are a stage output of their own so that scoring, the costly step, starts
     from a written table: it doesn't inherit the spatial join's query plan or its
     partitions, and a rerun after a failed scoring stage doesn't repeat the join.
     """
-    return PairingOutput(find_nearby_pairs(roads, segments, radius_m=search_radius_m))
+
+    def pairs(subtype: str) -> DataFrame:
+        return find_nearby_pairs(
+            of_subtype(roads, subtype, "input"),
+            of_subtype(segments, subtype, "baseline"),
+            radius_m=search_radius_m,
+        )
+
+    return PairingOutput(by_subtype(roads, pairs))
 
 
 def candidate_counts(pairs: DataFrame) -> dict[str, float]:
@@ -173,15 +222,17 @@ def linking(
     segments: DataFrame,
     search_radius_m: float = SEARCH_RADIUS_M,
 ) -> LinkingOutput:
-    """Pick the links that fit together across each network."""
-    return LinkingOutput(
-        pick_links_by_tile(
-            scored.scores,
-            roads=roads,
-            segments=segments,
+    """Pick the links that fit together across each subtype's network."""
+
+    def links(subtype: str) -> DataFrame:
+        return pick_links_by_tile(
+            scored.scores.where(F.col("subtype") == F.lit(subtype)).drop("subtype"),
+            roads=of_subtype(roads, subtype, "input"),
+            segments=of_subtype(segments, subtype, "baseline"),
             halo_m=halo_m(search_radius_m),
         )
-    )
+
+    return LinkingOutput(by_subtype(roads, links))
 
 
 def run(spark: SparkSession, config: RunConfig) -> None:

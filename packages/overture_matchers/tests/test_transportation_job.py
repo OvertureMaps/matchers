@@ -116,7 +116,7 @@ def test_the_halo_is_at_least_twice_the_search_radius():
     assert job.halo_m(200) == 400
 
 
-def test_linking_passes_the_halo_for_a_wide_search(monkeypatch):
+def test_linking_passes_the_halo_for_a_wide_search(spark, monkeypatch):
     seen = {}
 
     def pick(scores, **kwargs):
@@ -124,5 +124,51 @@ def test_linking_passes_the_halo_for_a_wide_search(monkeypatch):
         return scores
 
     monkeypatch.setattr(job, "pick_links_by_tile", pick)
-    job.linking(job.ScoringOutput("scores"), "roads", "segments", search_radius_m=200)
+    lines = spark.createDataFrame([("a",)], "id string")
+    scores = lines.withColumn("subtype", job.F.lit("road"))
+    job.linking(job.ScoringOutput(scores), lines, lines, search_radius_m=200)
     assert seen["halo_m"] == 400
+
+
+@pytest.fixture
+def mixed_params(tmp_path):
+    """A street and a railway 6 m apart, each with a segment of its own along it."""
+    street = LineString([(-71.06, 42.36), (-71.056, 42.36)])
+    track = LineString([(-71.06, 42.36005), (-71.056, 42.36005)])
+    roads = [
+        {"id": "street", "geometry": street.wkb, "subtype": None},
+        {"id": "track", "geometry": track.wkb, "subtype": "rail"},
+    ]
+    segments = [
+        {"id": "street-segment", "geometry": street.wkb, "subtype": "road"},
+        {"id": "track-segment", "geometry": track.wkb, "subtype": "rail"},
+    ]
+    return {
+        "outputPath": str(tmp_path / "run"),
+        "input": {"segment": _write(tmp_path / "roads.parquet", roads)},
+        "baseline": {"segment": _write(tmp_path / "segments.parquet", segments)},
+        "provider": "city",
+    }
+
+
+def test_each_subtype_is_matched_with_its_own_segments(spark, mixed_params):
+    job.run(spark, RunConfig.for_run(spark, mixed_params))
+    run_folder = mixed_params["outputPath"]
+    pairs = io.read_output(spark, run_folder, "pairs", job.FEATURE_TYPE)
+    assert {(row.id, row.base_id) for row in pairs.collect()} == {
+        ("street", "street-segment"),
+        ("track", "track-segment"),
+    }
+    links = io.read_output(spark, run_folder, "links", job.FEATURE_TYPE)
+    assert {(row.id, row.base_id, row.subtype) for row in links.collect()} == {
+        ("street", "street-segment", "road"),
+        ("track", "track-segment", "rail"),
+    }
+
+
+def test_a_subtype_needs_the_segments_subtype_column(spark, tmp_path, mixed_params):
+    track = LineString([(-71.06, 42.36005), (-71.056, 42.36005)])
+    segments = [{"id": "track-segment", "geometry": track.wkb}]
+    mixed_params["baseline"] = {"segment": _write(tmp_path / "plain.parquet", segments)}
+    with pytest.raises(ValueError, match="'rail' lines"):
+        job.run(spark, RunConfig.for_run(spark, mixed_params))

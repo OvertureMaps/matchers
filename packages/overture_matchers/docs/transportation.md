@@ -23,7 +23,15 @@ The job does not read `provider` or the places-only params.
 
 ## Inputs
 
-Both tables are parquet with a unique `id` and a `geometry` LineString in longitude and latitude, as WKB or as a Sedona geometry. The other columns are optional evidence, described in the matcher's [input reference](../../overture_transportation_matcher/docs/reference.md): `names`, `class`, `subclass` and `oneway` on either table, and `subtype`, `road_flags` and `level_rules` on the segments. Segments whose `subtype` is given and is not `road` are never matched.
+Both tables are parquet with a unique `id` and a `geometry` LineString in longitude and latitude, as WKB or as a Sedona geometry. The other columns are optional evidence, described in the matcher's [input reference](../../overture_transportation_matcher/docs/reference.md): `names`, `class`, `subclass` and `oneway` on either table, and `road_flags` and `level_rules` on the segments.
+
+### Subtypes
+
+Either table can have Overture's `subtype` (`road`, `rail` or `water`). A line without one, or in a table without the column, is a road. The job matches each subtype on its own: a rail line is paired only with rail segments, and a road only with road segments, each as a separate network. A railway is never linked to the road beside it, and a level crossing does not split the road. The `pairs`, `scores` and `links` outputs have a `subtype` column that says which.
+
+When the input has rail or water lines, the baseline needs the `subtype` column, and the job stops if it has none.
+
+The model was trained on labels for roads only. Rail and water are matched with the same model and have no labels: on 706 rail lines whose segment was known and whose geometry was nearly the same, it found 705. Treat those links as untested where the two geometries differ, and in rail yards.
 
 ## Stages and outputs
 

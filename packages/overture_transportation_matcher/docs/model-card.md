@@ -78,6 +78,12 @@ measured on 851 pairs, so treat the lower rows as rough.
 
 ## Limits
 
+- Every label is a road. The model has not been evaluated on rail or water
+  lines, including ferries. The matcher drops segments whose `subtype` is
+  given and is not `road`, and takes every other line as a road: a railway
+  passed in as a road is scored against the roads beside it and can link to
+  one. Match each subtype against segments of the same subtype only, as the
+  [job](../../overture_matchers/docs/transportation.md#subtypes) does.
 - One person labelled all 4,902 human pairs, so the labels carry one
   reviewer's reading of ambiguous cases. The [labeling rules](https://github.com/brad-richardson/crosswalk/blob/3c33f0747521dd337dff75a28a2555e87891733b/docs/MATCHING_MERGING_RULES.md#labeling-contract)
   record how those were decided.
