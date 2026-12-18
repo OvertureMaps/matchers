@@ -543,6 +543,49 @@ def test_networks_and_junctions_by_tile(sedona, grid_pairs):
     _same_links(picked.collect(), expected)
 
 
+def test_a_line_across_a_continent_is_not_copied_to_every_cell(
+    sedona, grid_pairs, monkeypatch
+):
+    """A segment thousands of kilometres long, such as a ferry route, is in the network
+    table. Its box touches over a million cells: only its box may be copied to them, not
+    the row, which took gigabytes for one line and failed the task."""
+    roads = grid_pairs[["id", "geometry"]].drop_duplicates("id")
+    segments = grid_pairs[["base_id", "base_geometry"]].drop_duplicates("base_id")
+    segments = segments.set_axis(["id", "geometry"], axis=1)
+    x, y = shapely.get_coordinates(shapely.from_wkb(segments["geometry"].iloc[0]))[0]
+    ferry = shapely.LineString([(x + 1, y + 1), (x + 4, y + 3)])
+    segments = pd.concat(
+        [segments, pd.DataFrame({"id": ["ferry"], "geometry": [shapely.to_wkb(ferry)]})]
+    )
+    expected = pick_links(grid_pairs, 0.5, roads=roads, segments=segments)
+    copied = []
+    with_cells = spark_functions._with_cells
+
+    def record(table, tile_m):
+        copied.append(table.columns)
+        return with_cells(table, tile_m)
+
+    monkeypatch.setattr(spark_functions, "_with_cells", record)
+
+    def table(frame):
+        rows = [
+            {k: bytearray(v) if isinstance(v, bytes) else v for k, v in r.items()}
+            for r in frame.to_dict("records")
+        ]
+        return sedona.createDataFrame(rows, "id string, geometry binary")
+
+    picked = spark_functions.pick_links_by_tile(
+        _to_spark(sedona, grid_pairs),
+        0.5,
+        roads=table(roads),
+        segments=table(segments),
+        tile_m=500.0,
+    )
+    _same_links(picked.collect(), expected)
+    assert copied
+    assert not any("geometry" in columns or "id" in columns for columns in copied)
+
+
 def test_a_tile_whose_only_table_id_is_missing(sedona):
     pairs, roads, segments = missing_road_in_another_tile()
     expected = pick_links(pairs, 0.5, roads=roads, segments=segments, keep_dropped=True)

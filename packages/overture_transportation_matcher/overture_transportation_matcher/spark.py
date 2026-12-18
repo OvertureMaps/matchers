@@ -278,6 +278,7 @@ def _select_side(
 
 # Columns pick_links_by_tile adds while it works; the scored table must not have them.
 _KIND, _TILE, _OWNER = "__matcher_kind", "__matcher_tile", "__matcher_owner"
+_ROW = "__matcher_row"  # a hash of a row, while its tiles are found
 _OWN_CLASS = "__matcher_own_class"  # a network row's own class, for rows without an id
 _VERTEX, _LABEL, _GROUP_LABEL = (
     "__matcher_vertex",
@@ -419,7 +420,7 @@ def pick_links_by_tile(
     # goes to every tile whose reach its road's line touches, where the line makes junctions.
     anonymous = scored.where(F.col("id").isNull() & F.col("geometry").isNotNull())
     lines = _boxes(anonymous.select("geometry").distinct(), tile_m)
-    placed = _reached(_with_cells(lines, tile_m), reach_cells, ["geometry"])
+    placed = _reached(lines, reach_cells, ["geometry"], tile_m)
     near = (
         anonymous.join(placed, on="geometry")
         .withColumn(_OWNER, F.lit(NO_TILE).cast("long"))
@@ -869,17 +870,27 @@ def _overlaps(a: str, b: str):
 
 
 def _reached(
-    boxes: "DataFrame", reach_cells: "DataFrame", keep: list[str]
+    boxes: "DataFrame", reach_cells: "DataFrame", keep: list[str], tile_m: float
 ) -> "DataFrame":
-    """``keep`` and the tile, for every tile whose reach a row's box overlaps."""
-    return (
-        boxes.alias("a")
+    """``keep`` and the tile, for every tile whose reach a row's box overlaps.
+
+    Only a hash of the row and its box are copied to the cells the box touches, and the
+    rows are joined back to the tiles found. A line thousands of kilometres long, such as
+    a ferry route, touches over a million cells: copied whole to each, one line's rows
+    took gigabytes and failed the task. Two rows with the same hash would go to each
+    other's tiles as well, which adds rows to a tile and takes none away.
+    """
+    keyed = boxes.withColumn(_ROW, F.xxhash64(*(F.col(c) for c in keep)))
+    cells = _with_cells(keyed.select(_ROW, *_BOX).distinct(), tile_m)
+    tiles = (
+        cells.alias("a")
         .join(reach_cells.alias("b"), on="cell")
         .where(_overlaps("a", "b"))
-        .select(
-            *(F.col(f"a.{c}").alias(c) for c in keep), F.col(f"b.{_TILE}").alias(_TILE)
-        )
-        .dropDuplicates([*keep, _TILE])
+        .select(F.col(f"a.{_ROW}").alias(_ROW), F.col(f"b.{_TILE}").alias(_TILE))
+        .distinct()
+    )
+    return (
+        keyed.join(tiles, on=_ROW).select(*keep, _TILE).dropDuplicates([*keep, _TILE])
     )
 
 
@@ -936,7 +947,7 @@ def _plan(
     reach_cells = _with_cells(
         _map_in_pandas(boxes, widen, schema, small=(_TILE,)), tile_m
     )
-    reached = _reached(_with_cells(roads, tile_m), reach_cells, ["id"])
+    reached = _reached(roads, reach_cells, ["id"], tile_m)
     own = roads.select("id", F.col(_OWNER).alias(_TILE))
     tiles = reached.unionByName(own).distinct()
     return tiles.join(roads.select("id", _OWNER), on="id"), reach_cells
@@ -972,9 +983,7 @@ def _place_table(
     pairs name its id (``named``).
     """
     table = _as_wkb(table).select(*_columns_of(name, table))
-    placed = _reached(
-        _with_cells(_boxes(table, tile_m), tile_m), reach_cells, table.columns
-    )
+    placed = _reached(_boxes(table, tile_m), reach_cells, table.columns, tile_m)
     if named is not None:
         placed = placed.unionByName(table.join(named, on="id")).dropDuplicates(
             [*table.columns, _TILE]
