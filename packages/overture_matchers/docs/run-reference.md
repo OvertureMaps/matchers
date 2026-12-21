@@ -18,6 +18,7 @@ Params keep the Scala matchers' argument names, so Scala argument sets work unch
 | `modelJar` | Places only | The `places-matcher-model` jar. |
 | `modelTestsJar` | No | Places only. The model's `-tests` jar, which holds the reference dataset. The `metrics` stage reads the reference dataset from this jar when the param is set, and from `modelJar` otherwise. |
 | `blockingResolution` | No | Places only. The quadkey zoom, from 1 to 23, for `blocking_keys` and `signature`. Defaults to 16. |
+| `mode` | No | Places only. Matching mode: `conflation` (default) or `linkage`. In `linkage` mode, candidates only match against the baseline, each candidate keeps its single best `base_id` (or `nomatch` with a null `base_id`) in `matches/`, and `assign_ids` and `metrics` are skipped. |
 | `embeddingsCacheTable` | No | Places only. Table holding name and taxonomy embeddings, with `field_type`, `input_hash` and `embedding` columns. Required when the scoring model uses cosine similarity features. |
 | `previousMetricsPath` | No | A previous run's metrics. Places only. The `metrics` stage compares this run's score features against them. When the param is unset, that comparison is skipped. |
 

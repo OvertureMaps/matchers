@@ -2,9 +2,12 @@
 # Copyright (c) 2026 by the Overture Maps Foundation
 """Build spatial candidate pairs and filter them with the blocking model.
 
-Union candidates without history with the whole baseline, then self-join within
-the model's radius. The blocking booster scores each pair on a few cheap
-features. Keep only pairs above its threshold for scoring.
+Conflation unions candidates without history with the whole baseline and
+self-joins within the model's radius on ``id < base_id``. Linkage spatial-joins
+candidates without history directly against the baseline within the same radius
+and orients each pair in ID order so both modes score pairs identically. The
+blocking booster scores each pair on a few cheap features and keeps only pairs
+above its threshold for scoring.
 """
 
 from __future__ import annotations
@@ -73,50 +76,82 @@ def get_spatial_blocking_pairs(
     carried_columns: list[str],
     radius_meters: float,
     num_partitions: int,
+    right_records: DataFrame | None = None,
 ) -> DataFrame:
-    """Get pairs of records closer than ``radius_meters``, ordered by id.
+    """Get pairs of records closer than ``radius_meters``, oriented by ID.
+
+    When ``right_records`` is omitted, self-joins ``records`` on
+    ``id < base_id``. When ``right_records`` is given, spatial-joins ``records``
+    against ``right_records`` and swaps any pair with ``left.id > right.id`` so
+    blocking and scoring see the same ID-ordered orientation in every mode.
 
     Keep the distance test as ``ST_DistanceSphere(a, b) < radius``. Otherwise
     Sedona plans a cartesian product instead of a distance join. The session
     needs ``SPATIAL_JOIN_CONF``.
 
     Args:
-        records: Records with ``id``, ``provider``, ``longitude``, ``latitude``
-            and ``carried_columns``.
+        records: Left-side records with ``id``, ``provider``, ``record_type``,
+            ``longitude``, ``latitude`` and ``carried_columns``.
         carried_columns: Columns to carry to both sides of each pair.
         radius_meters: Radius in meters.
         num_partitions: Partitions of the records going into the join.
+        right_records: Optional right-side records for candidate-to-baseline
+            linkage.
 
     Returns:
-        DataFrame with ``id``, ``provider``, ``base_id``, ``base_provider``,
-        ``geo_distance``, and each carried column on the left and as
-        ``base_<name>`` on the right.
+        DataFrame with ``id``, ``provider``, ``record_type``, ``base_id``,
+        ``base_provider``, ``base_record_type``, ``geo_distance``, and each
+        carried column on the left and as ``base_<name>`` on the right.
     """
-    points = records.select(
+    selected_columns = [
         *RECORD_KEY,
+        "record_type",
         F.expr("ST_Point(longitude, latitude)").alias("geometry"),
         *carried_columns,
-    ).repartition(num_partitions)
+    ]
+    left_points = records.select(*selected_columns).repartition(num_partitions)
     distance = F.expr("ST_DistanceSphere(s.geometry, t.geometry)")
-    return (
-        points.alias("s")
-        .join(
-            points.alias("t"),
-            (distance < radius_meters) & (F.col("s.id") < F.col("t.id")),
-            "inner",
+    if right_records is None:
+        right_points = left_points
+        join_condition = (distance < radius_meters) & (F.col("s.id") < F.col("t.id"))
+    else:
+        right_points = right_records.select(*selected_columns).repartition(
+            num_partitions
         )
+        join_condition = distance < radius_meters
+
+    swap = F.col("s.id") > F.col("t.id")
+
+    def orient(column_name: str) -> tuple[Column, Column]:
+        left_col, right_col = F.col(f"s.{column_name}"), F.col(f"t.{column_name}")
+        if right_records is None:
+            return left_col, right_col
+        return (
+            F.when(swap, right_col).otherwise(left_col),
+            F.when(swap, left_col).otherwise(right_col),
+        )
+
+    left_id, right_id = orient("id")
+    left_provider, right_provider = orient("provider")
+    left_record_type, right_record_type = orient("record_type")
+    return (
+        left_points.alias("s")
+        .join(right_points.alias("t"), join_condition, "inner")
         .select(
-            F.col("s.id").alias("id"),
-            F.col("s.provider").alias("provider"),
-            F.col("t.id").alias("base_id"),
-            F.col("t.provider").alias("base_provider"),
+            left_id.alias("id"),
+            left_provider.alias("provider"),
+            left_record_type.alias("record_type"),
+            right_id.alias("base_id"),
+            right_provider.alias("base_provider"),
+            right_record_type.alias("base_record_type"),
             distance.alias(features.GEO_DISTANCE),
             *[
                 column
                 for column_name in carried_columns
+                for left_val, right_val in (orient(column_name),)
                 for column in (
-                    F.col(f"s.{column_name}").alias(column_name),
-                    F.col(f"t.{column_name}").alias(f"base_{column_name}"),
+                    left_val.alias(column_name),
+                    right_val.alias(f"base_{column_name}"),
                 )
             ],
         )
@@ -136,7 +171,8 @@ def prune_blocking_pairs(
         score_pairs: Function that scores each pair from its feature columns.
 
     Returns:
-        DataFrame of ``id``, ``provider``, ``base_id``, and ``base_provider``.
+        DataFrame of ``id``, ``provider``, ``record_type``, ``base_id``,
+        ``base_provider``, and ``base_record_type``.
     """
     feature_columns: list[Column] = [
         features.BLOCKING_FEATURES[feature_name]()
@@ -145,14 +181,93 @@ def prune_blocking_pairs(
     scored_keys = spatial_pairs.select(
         "id",
         "provider",
+        "record_type",
         "base_id",
         "base_provider",
+        "base_record_type",
         score_pairs(feature_columns).alias("score"),
     )
     surviving_keys = scored_keys.filter(
         F.col("score") >= model.blocking_threshold
     ).drop("score")
     return surviving_keys
+
+
+def _tag_blocking_records(records: DataFrame, record_type: str) -> DataFrame:
+    return records.select(*RECORD_KEY, *PAIR_COLUMNS).withColumn(
+        "record_type", F.lit(record_type)
+    )
+
+
+def _block_pairs(
+    left_records: DataFrame,
+    right_records: DataFrame | None,
+    model: PlacesModel,
+    compute_name_idf: Callable[[Column], Column],
+    score_pairs: Callable[[list[Column]], Column],
+) -> DataFrame:
+    spark = left_records.sparkSession
+    shuffle_partitions = int(spark.conf.get(SHUFFLE_PARTITIONS_CONF))
+    num_spatial_partitions = (
+        spark.sparkContext.defaultParallelism * SPATIAL_PARTITIONS_PER_CORE
+    )
+
+    feature_inputs = [
+        column_name
+        for feature_name in model.blocking_features
+        for column_name in features.BLOCKING_FEATURE_INPUTS[feature_name]
+    ]
+    needs_idf = features.NAME_IDF in feature_inputs
+    carried_columns = list(dict.fromkeys(feature_inputs))
+
+    def add_name_idf(records: DataFrame) -> DataFrame:
+        return (
+            records.withColumn(
+                features.NAME_IDF, compute_name_idf(F.col("name_clean_tokens"))
+            )
+            if needs_idf
+            else records
+        )
+
+    spatial_pairs = get_spatial_blocking_pairs(
+        add_name_idf(left_records),
+        carried_columns,
+        model.blocking_radius_meters,
+        num_spatial_partitions,
+        right_records=None if right_records is None else add_name_idf(right_records),
+    )
+
+    surviving_keys = prune_blocking_pairs(spatial_pairs, model, score_pairs)
+
+    output_columns = [*RECORD_KEY, "record_type", *PAIR_COLUMNS]
+    all_records = (
+        left_records
+        if right_records is None
+        else left_records.unionByName(right_records)
+    )
+    joined = (
+        surviving_keys.alias("pairs")
+        .join(
+            all_records.alias("left"),
+            (F.col("left.id") == F.col("pairs.id"))
+            & F.col("left.provider").eqNullSafe(F.col("pairs.provider"))
+            & (F.col("left.record_type") == F.col("pairs.record_type")),
+        )
+        .join(
+            all_records.alias("right"),
+            (F.col("right.id") == F.col("pairs.base_id"))
+            & F.col("right.provider").eqNullSafe(F.col("pairs.base_provider"))
+            & (F.col("right.record_type") == F.col("pairs.base_record_type")),
+        )
+        .select(
+            *[
+                F.col(f"right.{column_name}").alias(f"base_{column_name}")
+                for column_name in output_columns
+            ],
+            *[F.col(f"left.{column_name}") for column_name in output_columns],
+        )
+    )
+    return repartition_by_pair_key(joined, shuffle_partitions)
 
 
 def get_blocking_pairs(
@@ -162,7 +277,9 @@ def get_blocking_pairs(
     compute_name_idf: Callable[[Column], Column],
     score_pairs: Callable[[list[Column]], Column],
 ) -> DataFrame:
-    """Get candidate pairs that pass blocking, with columns from both sides.
+    """Get conflation pairs that pass blocking, with columns from both sides.
+
+    Unions ``candidates`` and ``baseline`` and self-joins on ``id < base_id``.
 
     Args:
         candidates: Candidates without history matches, from setup.
@@ -174,62 +291,32 @@ def get_blocking_pairs(
     Returns:
         DataFrame with ``base_``-prefixed columns for the right side followed
         by the same columns for the left side (``id``, ``provider``,
-        ``record_type``, and ``PAIR_COLUMNS``), where ``id < base_id``.
-        Checkpoint the result so blocking runs once.
+        ``record_type``, and ``PAIR_COLUMNS``). Checkpoint the result so
+        blocking runs once.
     """
-    spark = candidates.sparkSession
-    shuffle_partitions = int(spark.conf.get(SHUFFLE_PARTITIONS_CONF))
-    record_columns = [*RECORD_KEY, *PAIR_COLUMNS]
-    unioned = (
-        candidates.select(*record_columns)
-        .withColumn("record_type", F.lit(CANDIDATE))
-        .unionByName(
-            baseline.select(*record_columns).withColumn("record_type", F.lit(BASELINE))
-        )
+    unioned = _tag_blocking_records(candidates, CANDIDATE).unionByName(
+        _tag_blocking_records(baseline, BASELINE)
     )
+    return _block_pairs(unioned, None, model, compute_name_idf, score_pairs)
 
-    feature_inputs = [
-        column_name
-        for feature_name in model.blocking_features
-        for column_name in features.BLOCKING_FEATURE_INPUTS[feature_name]
-    ]
-    needs_idf = features.NAME_IDF in feature_inputs
-    carried_columns = list(dict.fromkeys(feature_inputs))
-    spatial_input = (
-        unioned.withColumn(
-            features.NAME_IDF, compute_name_idf(F.col("name_clean_tokens"))
-        )
-        if needs_idf
-        else unioned
-    )
-    spatial_pairs = get_spatial_blocking_pairs(
-        spatial_input,
-        carried_columns,
-        model.blocking_radius_meters,
-        spark.sparkContext.defaultParallelism * SPATIAL_PARTITIONS_PER_CORE,
-    )
-    surviving_keys = prune_blocking_pairs(spatial_pairs, model, score_pairs)
 
-    output_columns = [*RECORD_KEY, "record_type", *PAIR_COLUMNS]
-    left, right = unioned.alias("left"), unioned.alias("right")
-    joined = (
-        surviving_keys.alias("pairs")
-        .join(
-            left,
-            (F.col("left.id") == F.col("pairs.id"))
-            & F.col("left.provider").eqNullSafe(F.col("pairs.provider")),
-        )
-        .join(
-            right,
-            (F.col("right.id") == F.col("pairs.base_id"))
-            & F.col("right.provider").eqNullSafe(F.col("pairs.base_provider")),
-        )
-        .select(
-            *[
-                F.col(f"right.{column_name}").alias(f"base_{column_name}")
-                for column_name in output_columns
-            ],
-            *[F.col(f"left.{column_name}") for column_name in output_columns],
-        )
+def get_linkage_blocking_pairs(
+    candidates: DataFrame,
+    baseline: DataFrame,
+    model: PlacesModel,
+    compute_name_idf: Callable[[Column], Column],
+    score_pairs: Callable[[list[Column]], Column],
+) -> DataFrame:
+    """Get candidate-to-baseline pairs that pass blocking for linkage mode.
+
+    Spatial-joins ``candidates`` against ``baseline`` (excluding
+    candidate-candidate and baseline-baseline pairs) and orients each pair in
+    ID order so blocking and scoring match conflation.
+    """
+    return _block_pairs(
+        _tag_blocking_records(candidates, CANDIDATE),
+        _tag_blocking_records(baseline, BASELINE),
+        model,
+        compute_name_idf,
+        score_pairs,
     )
-    return repartition_by_pair_key(joined, shuffle_partitions)

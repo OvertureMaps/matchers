@@ -9,6 +9,7 @@ from pyspark.sql import functions as F
 from overture_matchers.clustering import MATCH_RESULT_COLUMNS
 from overture_matchers.places.matches import (
     build_clustered_match_rows,
+    build_linkage_match_results,
     build_match_results,
     build_no_match_rows,
     select_accepted_pairs,
@@ -202,3 +203,75 @@ def test_build_match_results_without_pairs_returns_all_no_match(spark):
     candidates = spark.createDataFrame([("c1", "p")], "id string, provider string")
     out = build_match_results(build_accepted_pairs(spark), candidates).collect()
     assert [(row.id, row.match_type) for row in out] == [("c1", "nomatch")]
+
+
+def test_build_linkage_match_results_picks_best_base_id_per_candidate(
+    spark, monkeypatch
+):
+    def fail_clustering(_edges):
+        raise AssertionError("GraphFrames should not run in linkage mode")
+
+    monkeypatch.setattr(
+        "overture_matchers.places.matches.compute_connected_components",
+        fail_clustering,
+    )
+    candidates = spark.createDataFrame(
+        [("c0", "p"), ("c1", "p"), ("c2", "p"), ("c3", "p"), ("c4", "p")],
+        "id string, provider string",
+    )
+    accepted_pairs = spark.createDataFrame(
+        [
+            # Active baseline beats inactive even with a lower score
+            ("c0", CANDIDATE, "B-inactive", BASELINE, 0.99, 1, "p", "b"),
+            ("c0", CANDIDATE, "B-active", BASELINE, 0.7, 1, "p", "b"),
+            # Highest score wins among active
+            ("c1", CANDIDATE, "B-low", BASELINE, 0.7, 1, "p", "b"),
+            ("c1", CANDIDATE, "B-high", BASELINE, 0.9, 1, "p", "b"),
+            # Score tie breaks by descending base_id, then descending base_provider
+            ("c2", CANDIDATE, "B-2", BASELINE, 0.8, 1, "p", "prov-a"),
+            ("c2", CANDIDATE, "B-2", BASELINE, 0.8, 1, "p", "prov-b"),
+            ("c2", CANDIDATE, "B-1", BASELINE, 0.8, 1, "p", "prov-z"),
+            # ID-ordered pair with baseline on left swaps back; shared base_id kept
+            ("B-1", BASELINE, "c3", CANDIDATE, 0.85, 1, "b", "p"),
+        ],
+        PAIR_SCHEMA,
+    )
+    baseline = spark.createDataFrame(
+        [
+            ("B-inactive", 0),
+            ("B-active", 1),
+            ("B-low", 1),
+            ("B-high", 1),
+            ("B-1", 1),
+            ("B-2", 1),
+        ],
+        "id string, active int",
+    )
+    out = build_linkage_match_results(accepted_pairs, candidates, baseline)
+    assert out.columns == list(MATCH_RESULT_COLUMNS)
+    rows = {
+        row.id: (
+            row.base_id,
+            row.base_provider,
+            row.match_type,
+            row.base_active,
+            row.cluster_id,
+        )
+        for row in out.collect()
+    }
+    assert {k: (v[0], v[2], v[3]) for k, v in rows.items()} == {
+        "c0": ("B-active", "match", 1),
+        "c1": ("B-high", "match", 1),
+        "c2": ("B-2", "match", 1),
+        "c3": ("B-1", "match", 1),
+        "c4": (None, "nomatch", 1),
+    }
+    assert rows["c2"][1] == "prov-b"
+    assert rows["c3"][4] == "c3"
+
+    empty_out = build_linkage_match_results(
+        build_accepted_pairs(spark), candidates, baseline
+    ).collect()
+    assert sorted((row.id, row.match_type) for row in empty_out) == [
+        (f"c{i}", "nomatch") for i in range(5)
+    ]

@@ -20,7 +20,7 @@ from pyspark.sql import functions as F
 
 from overture_matchers import ids
 from overture_matchers.core import io
-from overture_matchers.core.config import RunConfig, rewrite_s3_to_s3a
+from overture_matchers.core.config import MatchingMode, RunConfig, rewrite_s3_to_s3a
 from overture_matchers.core.libpostal import ship_libpostal_data_to_workers
 from overture_matchers.core.local import run_local
 from overture_matchers.core.stages import (
@@ -40,10 +40,15 @@ from overture_matchers.places.blocking import (
     SHUFFLE_PARTITIONS_CONF,
     SPATIAL_JOIN_CONF,
     get_blocking_pairs,
+    get_linkage_blocking_pairs,
     repartition_by_pair_key,
     set_default_shuffle_partitions,
 )
-from overture_matchers.places.matches import build_match_results, select_accepted_pairs
+from overture_matchers.places.matches import (
+    build_linkage_match_results,
+    build_match_results,
+    select_accepted_pairs,
+)
 from overture_matchers.places.metrics import METRICS
 from overture_matchers.places.metrics.inputs import (
     PlacesMetricInputs,
@@ -180,29 +185,15 @@ def load_embeddings_cache(
     )
 
 
-def matching(
+def _score_and_accept_pairs(
     prepared: SetupOutput,
     model_jar: str,
+    block_pairs: Callable[..., DataFrame],
     output_path: str | None = None,
     embeddings_cache_table: str | None = None,
     output_debug: bool = True,
-) -> MatchingOutput:
-    """Generate candidate pairs, score them, and cluster the matches.
-
-    Args:
-        prepared: Output from the ``setup`` stage.
-        model_jar: Path or URI to the ``places-matcher-model`` jar, shipped to
-            Python workers for its boosters and sketches.
-        output_path: Run directory where ``blocking`` and ``scores`` checkpoints
-            are written.
-        embeddings_cache_table: Table holding name and taxonomy embeddings.
-            Loaded before blocking, and only when the model uses cosine features.
-        output_debug: Whether ``output_path`` also receives the accepted
-            pairs, as ``matches_validated``.
-
-    Raises:
-        ValueError: If ``output_debug`` is true and ``output_path`` is unset.
-    """
+) -> DataFrame:
+    """Ship the model jar, block and score pairs, and return accepted pairs."""
     if output_debug and not output_path:
         raise ValueError("output_debug requires output_path")
     spark = prepared.candidates.sparkSession
@@ -226,7 +217,7 @@ def matching(
         "base_ids"
     )
     blocked_pairs = io.checkpoint(
-        get_blocking_pairs(
+        block_pairs(
             candidates_to_block,
             prepared.baseline,
             model,
@@ -250,13 +241,75 @@ def matching(
         scores, generate_history_pairs(prepared.candidates)
     )
     if output_debug:
-        accepted_pairs = io.checkpoint(
+        return io.checkpoint(
             accepted_pairs, output_path, "matches_validated", FEATURE_TYPE
         )
-    else:
-        # Clustering and the NO_MATCH rows both read the accepted pairs.
-        accepted_pairs = accepted_pairs.persist(StorageLevel.MEMORY_AND_DISK)
+    # Match-row building and the NO_MATCH rows both read the accepted pairs.
+    return accepted_pairs.persist(StorageLevel.MEMORY_AND_DISK)
+
+
+def matching(
+    prepared: SetupOutput,
+    model_jar: str,
+    output_path: str | None = None,
+    embeddings_cache_table: str | None = None,
+    output_debug: bool = True,
+) -> MatchingOutput:
+    """Generate candidate pairs, score them, and cluster the matches.
+
+    Args:
+        prepared: Output from the ``setup`` stage.
+        model_jar: Path or URI to the ``places-matcher-model`` jar, shipped to
+            Python workers for its boosters and sketches.
+        output_path: Run directory where ``blocking`` and ``scores`` checkpoints
+            are written.
+        embeddings_cache_table: Table holding name and taxonomy embeddings.
+            Loaded before blocking, and only when the model uses cosine features.
+        output_debug: Whether ``output_path`` also receives the accepted
+            pairs, as ``matches_validated``.
+
+    Raises:
+        ValueError: If ``output_debug`` is true and ``output_path`` is unset.
+    """
+    accepted_pairs = _score_and_accept_pairs(
+        prepared,
+        model_jar,
+        get_blocking_pairs,
+        output_path=output_path,
+        embeddings_cache_table=embeddings_cache_table,
+        output_debug=output_debug,
+    )
     return MatchingOutput(build_match_results(accepted_pairs, prepared.candidates))
+
+
+def match_by_linkage(
+    prepared: SetupOutput,
+    model_jar: str,
+    output_path: str | None = None,
+    embeddings_cache_table: str | None = None,
+    output_debug: bool = True,
+) -> MatchingOutput:
+    """Link candidates directly against the baseline, picking one best match each.
+
+    Pairs candidates against the baseline without clustering, selects each
+    candidate's highest-ranked baseline match (preferring active baseline
+    records, then ``composite_score``, then descending ``base_id`` and
+    ``base_provider``), and keeps unmatched candidates as ``nomatch`` rows.
+    """
+    ids.check_candidate_ids_are_unique(prepared.candidates)
+    accepted_pairs = _score_and_accept_pairs(
+        prepared,
+        model_jar,
+        get_linkage_blocking_pairs,
+        output_path=output_path,
+        embeddings_cache_table=embeddings_cache_table,
+        output_debug=output_debug,
+    )
+    return MatchingOutput(
+        build_linkage_match_results(
+            accepted_pairs, prepared.candidates, prepared.baseline
+        )
+    )
 
 
 def assign_ids(
@@ -336,17 +389,22 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         match_history=config.match_history,
         blocking_resolution=config.blocking_resolution or BLOCKING_RESOLUTION,
     )
+    matching_stage = (
+        match_by_linkage if config.mode == MatchingMode.LINKAGE else matching
+    )
     matched = run_stage(
         spark,
         config,
         FEATURE_TYPE,
-        matching,
+        matching_stage,
         prepared,
         model_jar=config.model_jar,
         output_path=config.output_path,
         embeddings_cache_table=config.embeddings_cache_table,
         output_debug=config.output_debug,
     )
+    if config.mode == MatchingMode.LINKAGE:
+        return
     assigned = run_stage(
         spark,
         config,
@@ -377,7 +435,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
 
 
 class PlacesMatchingJob(SparkSedonaJob):
-    """The four-stage place matching job."""
+    """The place matching job."""
 
     def execute_job(self) -> None:
         """Run with the job params."""
