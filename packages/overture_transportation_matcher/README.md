@@ -85,7 +85,7 @@ that pair when the source provides physical evidence.
 - [Inputs and link semantics](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_transportation_matcher/docs/reference.md)
 - [Spark setup and usage](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_transportation_matcher/docs/spark.md)
 - [Model card and evaluation](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_transportation_matcher/docs/model-card.md)
-- [Training and data sources](https://github.com/OvertureMaps/matchers/blob/main/training/overture_transportation_matcher/README.md)
+- [Training and data sources](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_transportation_matcher/training/README.md)
 
 ## Credits
 

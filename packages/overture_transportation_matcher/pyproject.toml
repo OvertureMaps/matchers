@@ -73,6 +73,10 @@ dev = [
     "xgboost-cpu>=3.2,<4; sys_platform != 'darwin'",
     "xgboost>=3.2,<4; sys_platform == 'darwin'",
 ]
+# The training group adds scikit-learn on top of dev, so the model is fit with the same NumPy,
+# XGBoost and feature code that scores with it. Run training/train.py with
+# `uv run --group training python training/train.py`.
+training = ["scikit-learn>=1.5"]
 
 [build-system]
 requires = ["setuptools>=77.0.3", "setuptools_scm>=8.0"]
@@ -96,6 +100,8 @@ overture_transportation_matcher = ["pinned_model.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# test_snapshot imports the training scripts' download client.
+pythonpath = ["training"]
 # Spread the tests over the CPUs, at most four: a Spark call costs seconds however small
 # its input, and each worker starts its own Spark JVM. Pass -n 0 to run in one process.
 addopts = ["--numprocesses=auto", "--maxprocesses=4"]

@@ -13,7 +13,7 @@ training data supply these only for OSM ways. For other sources, leave
 `physical_domains` empty. The model uses a single isotonic calibration map
 fitted on out-of-fold human predictions.
 
-The [v1.2 recipe](../../../training/overture_transportation_matcher/README.md) fits 4,513
+The [v1.2 recipe](../training/README.md) fits 4,513
 human-labelled pairs from 32 datasets and 43,779 automatic OSM pairs.
 The two populations have equal total weight. It is the v1.1 recipe without
 Hong Kong's 176 pairs, whose source terms prohibit re-sale and require an
@@ -104,4 +104,4 @@ measured on 851 pairs, so treat the lower rows as rough.
   groups match exactly.
 
 [v1.1 evaluation data and split hashes](https://github.com/brad-richardson/crosswalk/blob/3c33f0747521dd337dff75a28a2555e87891733b/research/v1_1_engine_2026-12/result.json)
-· [Data sources and credits](../../../training/overture_transportation_matcher/sources.json)
+· [Data sources and credits](../training/sources.json)
