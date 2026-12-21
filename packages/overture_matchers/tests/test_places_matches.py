@@ -227,9 +227,10 @@ def test_build_linkage_match_results_picks_best_base_id_per_candidate(
             # Highest score wins among active
             ("c1", CANDIDATE, "B-low", BASELINE, 0.7, 1, "p", "b"),
             ("c1", CANDIDATE, "B-high", BASELINE, 0.9, 1, "p", "b"),
-            # Score tie breaks by descending base_id
-            ("c2", CANDIDATE, "B-2", BASELINE, 0.8, 1, "p", "b"),
-            ("c2", CANDIDATE, "B-1", BASELINE, 0.8, 1, "p", "b"),
+            # Score tie breaks by descending base_id, then descending base_provider
+            ("c2", CANDIDATE, "B-2", BASELINE, 0.8, 1, "p", "prov-a"),
+            ("c2", CANDIDATE, "B-2", BASELINE, 0.8, 1, "p", "prov-b"),
+            ("c2", CANDIDATE, "B-1", BASELINE, 0.8, 1, "p", "prov-z"),
             # ID-ordered pair with baseline on left swaps back; shared base_id kept
             ("B-1", BASELINE, "c3", CANDIDATE, 0.85, 1, "b", "p"),
         ],
@@ -249,14 +250,28 @@ def test_build_linkage_match_results_picks_best_base_id_per_candidate(
     out = build_linkage_match_results(accepted_pairs, candidates, baseline)
     assert out.columns == list(MATCH_RESULT_COLUMNS)
     rows = {
-        row.id: (row.base_id, row.match_type, row.base_active, row.cluster_id)
+        row.id: (
+            row.base_id,
+            row.base_provider,
+            row.match_type,
+            row.base_active,
+            row.cluster_id,
+        )
         for row in out.collect()
     }
-    assert {k: v[:3] for k, v in rows.items()} == {
+    assert {k: (v[0], v[2], v[3]) for k, v in rows.items()} == {
         "c0": ("B-active", "match", 1),
         "c1": ("B-high", "match", 1),
         "c2": ("B-2", "match", 1),
         "c3": ("B-1", "match", 1),
         "c4": (None, "nomatch", 1),
     }
-    assert rows["c3"][3] == "c3"
+    assert rows["c2"][1] == "prov-b"
+    assert rows["c3"][4] == "c3"
+
+    empty_out = build_linkage_match_results(
+        build_accepted_pairs(spark), candidates, baseline
+    ).collect()
+    assert sorted((row.id, row.match_type) for row in empty_out) == [
+        (f"c{i}", "nomatch") for i in range(5)
+    ]

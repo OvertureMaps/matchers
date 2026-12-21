@@ -103,8 +103,8 @@ def _build_match_rows(
     accepted_pairs: DataFrame, cluster_id: Column | None = None
 ) -> DataFrame:
     """Build one MATCH row per accepted pair, defaulting ``cluster_id`` to ``id``."""
-    should_swap = (F.col("pairs.record_type") == BASELINE) & (
-        F.col("pairs.base_record_type") == CANDIDATE
+    should_swap = (F.col("record_type") == BASELINE) & (
+        F.col("base_record_type") == CANDIDATE
     )
     sides = {}
     for left_column, right_column in (
@@ -112,21 +112,21 @@ def _build_match_rows(
         ("record_type", "base_record_type"),
         ("provider", "base_provider"),
     ):
-        sides[left_column] = F.when(
-            should_swap, F.col(f"pairs.{right_column}")
-        ).otherwise(F.col(f"pairs.{left_column}"))
-        sides[right_column] = F.when(
-            should_swap, F.col(f"pairs.{left_column}")
-        ).otherwise(F.col(f"pairs.{right_column}"))
+        sides[left_column] = F.when(should_swap, F.col(right_column)).otherwise(
+            F.col(left_column)
+        )
+        sides[right_column] = F.when(should_swap, F.col(left_column)).otherwise(
+            F.col(right_column)
+        )
     sub_type = _classify_match_sub_type(
-        F.col("pairs.id"),
-        F.col("pairs.record_type"),
-        F.col("pairs.base_record_type"),
+        F.col("id"),
+        F.col("record_type"),
+        F.col("base_record_type"),
     )
     columns = {
         **sides,
         "composite_score": _require_non_null_score(
-            F.col("pairs.id"), F.col("pairs.composite_score")
+            F.col("id"), F.col("composite_score")
         ),
         "cluster_id": sides["id"] if cluster_id is None else cluster_id,
         # Always MATCH. Deriving it from the data keeps it nullable in the
@@ -160,10 +160,8 @@ def build_clustered_match_rows(
     Returns:
         ``matches`` rows for all accepted pairs.
     """
-    joined = accepted_pairs.alias("pairs").join(
-        components.alias("components"), F.col("pairs.id") == F.col("components.id")
-    )
-    return _build_match_rows(joined, F.col("components.component").cast("string"))
+    joined = accepted_pairs.join(components, "id")
+    return _build_match_rows(joined, F.col("component").cast("string"))
 
 
 def build_no_match_rows(candidates: DataFrame, accepted_pairs: DataFrame) -> DataFrame:
@@ -236,14 +234,15 @@ def build_linkage_match_results(
 
     Matched candidates keep their single best baseline match (preferring active
     baseline records, then highest ``composite_score``, then descending
-    ``base_id``) without running GraphFrames. Unmatched candidates get a
-    ``nomatch`` row with a null ``base_id``.
+    ``base_id`` and ``base_provider``) without running GraphFrames. Unmatched
+    candidates get a ``nomatch`` row with a null ``base_id``.
     """
-    match_rows = _build_match_rows(accepted_pairs.alias("pairs"))
+    match_rows = _build_match_rows(accepted_pairs)
     ranking = Window.partitionBy("id").orderBy(
         F.col("base_active").desc(),
         F.col("composite_score").desc(),
         F.col("base_id").desc_nulls_last(),
+        F.col("base_provider").desc_nulls_last(),
     )
     best_matches = (
         add_base_active(match_rows, baseline)

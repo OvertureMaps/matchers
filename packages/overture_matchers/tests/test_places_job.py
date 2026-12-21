@@ -321,5 +321,17 @@ def test_run_linkage_mode_runs_match_by_linkage_and_stops(
     for fake in (setup, match_by_linkage, matching, assign_ids, metrics):
         monkeypatch.setattr(job, fake.__name__, fake)
 
-    job.run(spark, job.RunConfig.from_params(params | {"mode": "linkage"}))
+    config = job.RunConfig.from_params(params | {"mode": "linkage"})
+    job.run(spark, config)
     assert ran == ["setup", "match_by_linkage"]
+
+    job.run(spark, config)
+    assert ran == ["setup", "match_by_linkage"]
+
+
+def test_match_by_linkage_rejects_null_or_repeated_candidate_ids(spark):
+    baseline = spark.createDataFrame([("b1",)], "id string")
+    for rows in ([("c1",), ("c1",)], [(None,)]):
+        candidates = spark.createDataFrame(rows, "id string")
+        with pytest.raises(ValueError, match="null ID|repeated IDs"):
+            job.match_by_linkage(SetupOutput(candidates, baseline), "unused.jar")

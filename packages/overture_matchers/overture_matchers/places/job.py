@@ -293,9 +293,10 @@ def match_by_linkage(
 
     Pairs candidates against the baseline without clustering, selects each
     candidate's highest-ranked baseline match (preferring active baseline
-    records, then ``composite_score``, then descending ``base_id``), and keeps
-    unmatched candidates as ``nomatch`` rows.
+    records, then ``composite_score``, then descending ``base_id`` and
+    ``base_provider``), and keeps unmatched candidates as ``nomatch`` rows.
     """
+    ids.check_candidate_ids_are_unique(prepared.candidates)
     accepted_pairs = _score_and_accept_pairs(
         prepared,
         model_jar,
@@ -434,7 +435,7 @@ def run(spark: SparkSession, config: RunConfig) -> None:
 
 
 class PlacesMatchingJob(SparkSedonaJob):
-    """The four-stage place matching job."""
+    """The place matching job."""
 
     def execute_job(self) -> None:
         """Run with the job params."""
