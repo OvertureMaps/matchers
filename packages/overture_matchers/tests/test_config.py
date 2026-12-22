@@ -31,6 +31,28 @@ def test_from_params_fills_defaults_and_parses_types():
     assert (
         RunConfig.from_params(PARAMS | {"mode": "linkage"}).mode is MatchingMode.LINKAGE
     )
+    cc_params = {k: v for k, v in PARAMS.items() if k != "baseline"} | {
+        "mode": "candidate_candidate"
+    }
+    cc_config = RunConfig.from_params(cc_params)
+    assert cc_config.mode is MatchingMode.CANDIDATE_CANDIDATE
+    assert cc_config.baseline is None
+    assert cc_config.include_baseline_baseline is False
+    assert cc_config.candidate_cluster_map is None
+
+    cb_config = RunConfig.from_params(
+        PARAMS
+        | {
+            "mode": "candidate_baseline",
+            "includeBaselineBaseline": "true",
+            "candidateClusterMap": '{"place": "s3://b/cc/candidate_cluster_map/type=place"}',
+        }
+    )
+    assert cb_config.mode is MatchingMode.CANDIDATE_BASELINE
+    assert cb_config.include_baseline_baseline is True
+    assert cb_config.candidate_cluster_map == {
+        "place": ["s3a://b/cc/candidate_cluster_map/type=place"]
+    }
     assert (
         RunConfig.from_params(PARAMS | {"outputDebug": "false"}).output_debug is False
     )
@@ -99,6 +121,29 @@ def test_from_params_rejects_missing_required_bad_bool_and_bad_map():
         RunConfig.from_params(PARAMS | {"input": {"place": {"path": "/tmp/in"}}})
     with pytest.raises(TypeError, match="baseline must be a"):
         RunConfig.from_params(PARAMS | {"baseline": '{"place": '})
+    with pytest.raises(ValueError, match="baseline"):
+        RunConfig.from_params(
+            {k: v for k, v in PARAMS.items() if k != "baseline"}
+            | {"mode": "candidate_baseline"}
+        )
+    cc_base = {k: v for k, v in PARAMS.items() if k != "baseline"} | {
+        "mode": "candidate_candidate"
+    }
+    with pytest.raises(ValueError, match="baseline cannot be set"):
+        RunConfig.from_params(cc_base | {"baseline": {"place": "/tmp/base"}})
+    with pytest.raises(ValueError, match="baselineProvider cannot be set"):
+        RunConfig.from_params(cc_base | {"baselineProvider": "overture"})
+    for non_cb_params in (
+        PARAMS,
+        PARAMS | {"mode": "linkage"},
+        cc_base,
+    ):
+        with pytest.raises(ValueError, match="includeBaselineBaseline"):
+            RunConfig.from_params(non_cb_params | {"includeBaselineBaseline": "true"})
+        with pytest.raises(ValueError, match="candidateClusterMap"):
+            RunConfig.from_params(
+                non_cb_params | {"candidateClusterMap": {"place": "/tmp/map"}}
+            )
 
 
 def test_for_run_writes_config_json_with_lineage(spark, tmp_path):

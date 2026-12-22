@@ -10,19 +10,21 @@ Params keep the Scala matchers' argument names, so Scala argument sets work unch
 | --- | --- | --- |
 | `outputPath` | Yes | The run folder. Every output, the stage markers and `config.json` sit inside it. |
 | `input` | Yes | Incoming records, as a map of feature type to one parquet path or a list of paths. Accepts a dict or a JSON string. |
-| `baseline` | Yes | Baseline records, in the same shape as `input`. |
+| `baseline` | Except `candidate_candidate` | Baseline records, in the same shape as `input`. Required in `conflation`, `linkage`, and `candidate_baseline` modes; setting it in `candidate_candidate` mode is an error. |
 | `provider` | Yes | The data provider of the incoming records. |
-| `baselineProvider` | No | Places only. The provider to stamp on a baseline that has no `provider` column, such as a Places release. Required when the baseline has no `provider` column, and an error when it has one. |
+| `baselineProvider` | No | Places only. The provider to stamp on a baseline that has no `provider` column, such as a Places release. Required when the baseline has no `provider` column, and an error when it has one or when `mode` is `candidate_candidate`. |
 | `matchHistory` | No | Whether candidates with history matches skip scoring. Defaults to `true`. Accepts a boolean or the strings `true` and `false`. |
-| `outputDebug` | No | Places only. Whether `matching` writes the `matches_validated` checkpoint. Defaults to `true`. Accepts a boolean or the strings `true` and `false`. |
+| `outputDebug` | No | Places only. Whether matching stages write the `matches_validated` checkpoint. Defaults to `true`. Accepts a boolean or the strings `true` and `false`. |
 | `modelJar` | Places only | The `places-matcher-model` jar. |
-| `modelTestsJar` | No | Places only. The model's `-tests` jar, which holds the reference dataset. The `metrics` stage reads the reference dataset from this jar when the param is set, and from `modelJar` otherwise. |
+| `modelTestsJar` | No | Places only. The model's `-tests` jar, which holds the reference dataset. The `metrics` and `metrics_candidate_candidate` stages read the reference dataset from this jar when the param is set, and from `modelJar` otherwise. |
 | `blockingResolution` | No | Places only. The quadkey zoom, from 1 to 23, for `blocking_keys` and `signature`. Defaults to 16. |
-| `mode` | No | Places only. Matching mode: `conflation` (default) or `linkage`. In `linkage` mode, candidates only match against the baseline, each candidate keeps its single best `base_id` (or `nomatch` with a null `base_id`) in `matches/`, and `assign_ids` and `metrics` are skipped. |
+| `mode` | No | Places only. Matching mode: `conflation` (default), `linkage`, `candidate_candidate`, or `candidate_baseline`. In `linkage` mode, candidates only match against the baseline, each candidate keeps its single best `base_id` (or `nomatch` with a null `base_id`) in `matches/`, and `assign_ids` and `metrics` are skipped. In `candidate_candidate` mode, candidates match and cluster against each other without a baseline and without generating new IDs, writing deduplicated candidates to `final/` and a full `id -> selected_id` cluster map to `candidate_cluster_map/`. In `candidate_baseline` mode, candidates match against the baseline (with baseline–baseline pairs excluded by default), then run `assign_ids` and `metrics`. |
+| `includeBaselineBaseline` | No | Places only, `candidate_baseline` mode only. Whether `match_candidate_baseline` also includes baseline–baseline pairs alongside candidate–baseline pairs. Defaults to `false`. Accepts a boolean or the strings `true` and `false`. Setting it to `true` outside `candidate_baseline` mode is an error. |
+| `candidateClusterMap` | No | Places only, `candidate_baseline` mode only. Path map (same shape as `input`) pointing to the `candidate_cluster_map/` output of a prior `candidate_candidate` run. When set, `input` must be that run's deduplicated `final/` candidates, and `assign_ids` composes candidate–candidate duplicates transitively into `fallout/`. Setting it outside `candidate_baseline` mode is an error. |
 | `embeddingsCacheTable` | No | Places only. Table holding name and taxonomy embeddings, with `field_type`, `input_hash` and `embedding` columns. Required when the scoring model uses cosine similarity features. |
-| `previousMetricsPath` | No | A previous run's metrics. Places only. The `metrics` stage compares this run's score features against them. When the param is unset, that comparison is skipped. |
+| `previousMetricsPath` | No | A previous run's metrics. Places only. The `metrics` and `metrics_candidate_candidate` stages compare this run's score features against them. When the param is unset, that comparison is skipped. |
 
-`s3://` paths in `outputPath`, `input`, `baseline`, `previousMetricsPath`, `modelJar` and `modelTestsJar` are rewritten to `s3a://`, the scheme that works on every Spark platform with hadoop-aws. Trailing slashes on `outputPath` are dropped.
+`s3://` paths in `outputPath`, `input`, `baseline`, `candidateClusterMap`, `previousMetricsPath`, `modelJar` and `modelTestsJar` are rewritten to `s3a://`, the scheme that works on every Spark platform with hadoop-aws. Trailing slashes on `outputPath` are dropped.
 
 ## Spark conf
 

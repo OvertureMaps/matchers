@@ -26,12 +26,14 @@ if TYPE_CHECKING:
     from pyspark.sql import Column, DataFrame
 
 
-def select_accepted_pairs(scores: DataFrame, history_pairs: DataFrame) -> DataFrame:
-    """Select scored pairs and history pairs with ``prediction`` of at least 1.
+def select_accepted_pairs(
+    scores: DataFrame, history_pairs: DataFrame | None = None
+) -> DataFrame:
+    """Select scored pairs and optional history pairs with ``prediction`` of at least 1.
 
     Args:
         scores: Scored pairs, with at least the scored-pair columns.
-        history_pairs: History pairs, with the scored-pair columns.
+        history_pairs: Optional history pairs, with the scored-pair columns.
 
     Returns:
         Accepted pairs with the eight scored-pair columns cast to their
@@ -51,11 +53,10 @@ def select_accepted_pairs(scores: DataFrame, history_pairs: DataFrame) -> DataFr
         F.col(column_name).cast(column_type).alias(column_name)
         for column_name, column_type in scored_pair_column_types.items()
     ]
-    return (
-        scores.select(*columns)
-        .unionByName(history_pairs.select(*columns))
-        .where(F.col("prediction") >= 1)
-    )
+    selected = scores.select(*columns)
+    if history_pairs is not None:
+        selected = selected.unionByName(history_pairs.select(*columns))
+    return selected.where(F.col("prediction") >= 1)
 
 
 def _classify_match_sub_type(

@@ -31,10 +31,23 @@ class SetupOutput(NamedTuple):
     baseline: DataFrame
 
 
+class CandidateSetupOutput(NamedTuple):
+    """Candidates after candidate-only setup."""
+
+    candidates: DataFrame
+
+
 class MatchingOutput(NamedTuple):
     """Match results."""
 
     matches: DataFrame
+
+
+class CandidateClusterOutput(NamedTuple):
+    """Deduplicated candidates (with original IDs) and the full cluster map."""
+
+    final: DataFrame
+    candidate_cluster_map: DataFrame
 
 
 class AssignIdsOutput(NamedTuple):

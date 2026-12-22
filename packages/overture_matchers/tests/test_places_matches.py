@@ -79,6 +79,10 @@ def test_select_accepted_pairs_keeps_predicted_matches_and_history(spark):
     assert dict(out.dtypes) == EXPECTED_SCORED_PAIR_DTYPES
     assert sorted(row.id for row in out.collect()) == ["a", "e"]
 
+    without_history = select_accepted_pairs(scores, None)
+    assert dict(without_history.dtypes) == EXPECTED_SCORED_PAIR_DTYPES
+    assert [row.id for row in without_history.collect()] == ["a"]
+
 
 def test_build_clustered_match_rows_swaps_baseline_candidate_pairs_and_sets_sub_types(
     spark,

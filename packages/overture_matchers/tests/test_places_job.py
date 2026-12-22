@@ -3,12 +3,18 @@
 """Tests the places job wiring: stage chaining, output names, local runner and job."""
 
 import json
+import zipfile
 
+import numpy as np
 import pytest
+from conftest import train_xgboost_booster
+from pyspark.sql import functions as F
 
 from overture_matchers.core.local import run_local
 from overture_matchers.core.stages import (
     AssignIdsOutput,
+    CandidateClusterOutput,
+    CandidateSetupOutput,
     MatchingOutput,
     MetricsOutput,
     RawInputs,
@@ -335,3 +341,586 @@ def test_match_by_linkage_rejects_null_or_repeated_candidate_ids(spark):
         candidates = spark.createDataFrame(rows, "id string")
         with pytest.raises(ValueError, match="null ID|repeated IDs"):
             job.match_by_linkage(SetupOutput(candidates, baseline), "unused.jar")
+
+
+def test_run_candidate_candidate_mode_chains_stages_and_skips_on_rerun(
+    spark, tmp_path, monkeypatch, restore_job_conf
+):
+    spark.range(3).write.parquet(str(tmp_path / "candidates"))
+    calls = {}
+
+    def setup_candidates(
+        raw_candidates, provider, blocking_resolution=16
+    ) -> CandidateSetupOutput:
+        calls["setup_candidates"] = (
+            raw_candidates.count(),
+            provider,
+            blocking_resolution,
+        )
+        return CandidateSetupOutput(spark.range(3))
+
+    def match_candidate_candidate(
+        prepared,
+        model_jar,
+        output_path=None,
+        embeddings_cache_table=None,
+        output_debug=True,
+    ) -> MatchingOutput:
+        calls["match_candidate_candidate"] = (
+            prepared.candidates.count(),
+            model_jar,
+            output_path,
+            output_debug,
+        )
+        return MatchingOutput(spark.range(4))
+
+    def select_candidate_clusters(raw_candidates, matched) -> CandidateClusterOutput:
+        calls["select_candidate_clusters"] = (
+            raw_candidates.count(),
+            matched.matches.count(),
+        )
+        return CandidateClusterOutput(spark.range(2), spark.range(3))
+
+    def metrics_candidate_candidate(
+        raw_candidates,
+        prepared,
+        matched,
+        clustered,
+        provider,
+        add_places_inputs=None,
+    ) -> MetricsOutput:
+        calls["metrics_candidate_candidate"] = (
+            clustered.final.count(),
+            clustered.candidate_cluster_map.count(),
+            add_places_inputs("shared"),
+        )
+        return MetricsOutput(spark.range(1))
+
+    def load_places_metric_inputs(spark, config, feature_type, shared):
+        return (shared, "loaded")
+
+    for fake in (
+        setup_candidates,
+        match_candidate_candidate,
+        select_candidate_clusters,
+        metrics_candidate_candidate,
+        load_places_metric_inputs,
+    ):
+        monkeypatch.setattr(job, fake.__name__, fake)
+
+    run_path = str(tmp_path / "cc_run")
+    config = job.RunConfig.from_params(
+        {
+            "outputPath": run_path,
+            "input": {"place": [str(tmp_path / "candidates")]},
+            "provider": "acme",
+            "modelJar": "/tmp/model.jar",
+            "mode": "candidate_candidate",
+            "blockingResolution": 14,
+            "outputDebug": "false",
+        }
+    )
+    job.run(spark, config)
+    assert calls == {
+        "setup_candidates": (3, "acme", 14),
+        "match_candidate_candidate": (3, "/tmp/model.jar", run_path, False),
+        "select_candidate_clusters": (3, 4),
+        "metrics_candidate_candidate": (2, 3, ("shared", "loaded")),
+    }
+    calls.clear()
+    job.run(spark, config)
+    assert calls == {}
+
+
+def test_run_candidate_baseline_mode_chains_stages_and_validates_cluster_map(
+    spark, tmp_path, params, monkeypatch, restore_job_conf
+):
+    spark.createDataFrame([("c1",), ("c3",)], "id string").write.mode(
+        "overwrite"
+    ).parquet(str(tmp_path / "candidates"))
+    cluster_map_path = tmp_path / "cluster_map"
+    spark.createDataFrame(
+        [("c1", "c1", "k1"), ("c2", "c1", "k1"), ("c3", "c3", "k2")],
+        "id string, selected_id string, cluster_id string",
+    ).write.parquet(str(cluster_map_path))
+
+    calls = {}
+
+    def setup(
+        raw,
+        provider,
+        baseline_provider=None,
+        match_history=True,
+        blocking_resolution=16,
+    ) -> SetupOutput:
+        calls["setup"] = (raw.candidates.count(), match_history)
+        return SetupOutput(spark.range(2), spark.range(2))
+
+    def match_candidate_baseline(
+        prepared,
+        model_jar,
+        output_path=None,
+        embeddings_cache_table=None,
+        output_debug=True,
+        include_baseline_baseline=False,
+    ) -> MatchingOutput:
+        calls["match_candidate_baseline"] = (include_baseline_baseline, output_debug)
+        return MatchingOutput(spark.range(3))
+
+    def assign_ids(
+        raw,
+        prepared,
+        matched,
+        provider,
+        output_path=None,
+        candidate_cluster_map=None,
+    ) -> AssignIdsOutput:
+        calls["assign_ids"] = (
+            matched.matches.count(),
+            None if candidate_cluster_map is None else candidate_cluster_map.count(),
+        )
+        return AssignIdsOutput(spark.range(2), spark.range(1))
+
+    def metrics(
+        raw, prepared, matched, assigned, provider, add_places_inputs=None
+    ) -> MetricsOutput:
+        calls["metrics"] = (assigned.final.count(), assigned.fallout.count())
+        return MetricsOutput(spark.range(1))
+
+    for fake in (setup, match_candidate_baseline, assign_ids, metrics):
+        monkeypatch.setattr(job, fake.__name__, fake)
+
+    cb_params = params | {
+        "mode": "candidate_baseline",
+        "includeBaselineBaseline": "true",
+        "candidateClusterMap": {"place": [str(cluster_map_path)]},
+    }
+    config = job.RunConfig.from_params(cb_params)
+    job.run(spark, config)
+    assert calls == {
+        "setup": (2, True),
+        "match_candidate_baseline": (True, True),
+        "assign_ids": (3, 3),
+        "metrics": (2, 1),
+    }
+
+    calls.clear()
+    job.run(spark, config)
+    assert calls == {}
+
+    # Mismatched cluster map fails fast before setup runs.
+    bad_map_path = tmp_path / "bad_cluster_map"
+    spark.createDataFrame(
+        [("c1", "c1", "k1")],
+        "id string, selected_id string, cluster_id string",
+    ).write.parquet(str(bad_map_path))
+    bad_config = job.RunConfig.from_params(
+        params
+        | {
+            "outputPath": str(tmp_path / "bad_cb_run"),
+            "mode": "candidate_baseline",
+            "candidateClusterMap": {"place": [str(bad_map_path)]},
+        }
+    )
+    with pytest.raises(ValueError, match="not selected_ids"):
+        job.run(spark, bad_config)
+    assert calls == {}
+
+
+def _build_full_model_jar(base_jar_path: str, destination) -> str:
+    """Copy the blocking model jar and add a tiny scoring config and booster."""
+    rng = np.random.default_rng(7)
+    feature_matrix = rng.random((400, 2)) * [1.0, 400.0]
+    labels = ((feature_matrix[:, 0] > 0.7) & (feature_matrix[:, 1] < 250.0)).astype(int)
+    scoring_booster = train_xgboost_booster(feature_matrix, labels)
+    scoring_config = {
+        "feature_order": ["name_similarity", "geo_distance"],
+        "prediction_threshold": 0.5,
+    }
+    with (
+        zipfile.ZipFile(base_jar_path, "r") as src,
+        zipfile.ZipFile(destination, "w") as dst,
+    ):
+        for entry in src.infolist():
+            dst.writestr(entry, src.read(entry.filename))
+        dst.writestr("places_matcher_model/metadata/config", json.dumps(scoring_config))
+        dst.writestr("places_matcher_model/data/model", scoring_booster)
+    return str(destination)
+
+
+def _make_prepared_place_df(spark, rows, include_base_ids=False, include_active=False):
+    schema = (
+        "id string, name string, address string, name_clean string, "
+        "name_clean_tokens array<string>, name_clean_stripped string, "
+        "name_clean_stripped_tokens array<string>, address_clean string, "
+        "address_clean_tokens array<string>, latitude double, longitude double, "
+        "house_number string, country string, normalized_phone string, "
+        "blocking_keys array<string>, primary_source string, signature string, "
+        "provider string, taxonomy_primary string, "
+        "website_domains array<string>, website_urls array<string>"
+    )
+    data = [
+        (
+            record_id,
+            name,
+            "1 main st",
+            name,
+            name.split(),
+            name,
+            name.split(),
+            "1 main st",
+            ["1", "main", "st"],
+            lat,
+            lon,
+            "1",
+            country,
+            None,
+            ["0"],
+            "acme",
+            f"acme@0@{name}",
+            provider,
+            "cafe",
+            [],
+            [],
+        )
+        for record_id, name, lat, lon, country, provider in rows
+    ]
+    df = spark.createDataFrame(data, schema)
+    if include_base_ids:
+        df = df.withColumn("base_ids", F.lit(None).cast("array<string>"))
+    if include_active:
+        df = df.withColumn("active", F.lit(1))
+    return df
+
+
+def test_candidate_candidate_mode_matches_conflation_with_empty_baseline(
+    spark, jar, tmp_path, monkeypatch, restore_job_conf
+):
+    """End-to-end equivalence: candidate_candidate == conflation with empty baseline."""
+    full_jar = _build_full_model_jar(jar, tmp_path / "full-model.jar")
+
+    # 3-record cluster (c1, c2, c3), 2-record cluster (c4, c5), 2 singletons (c6, c7)
+    candidate_rows = [
+        ("c1", "blue cafe", 0.0, 0.0, "US", "acme"),
+        ("c2", "blue cafe", 0.0, 0.0005, "US", "acme"),
+        ("c3", "blue cafe", 0.0, 0.0010, "US", "acme"),
+        ("c4", "green bakery", 1.0, 1.0, "CA", "acme"),
+        ("c5", "green bakery", 1.0, 1.0005, "CA", "acme"),
+        ("c6", "solo diner", 2.0, 2.0, "US", "acme"),
+        ("c7", "unique bookstore", 0.0, 0.0002, "US", "acme"),
+    ]
+    raw_candidates = spark.createDataFrame(
+        [(r[0], r[1], r[4]) for r in candidate_rows],
+        "id string, raw_name string, raw_country string",
+    )
+    raw_baseline_empty = spark.createDataFrame(
+        [], "id string, raw_name string, raw_country string"
+    )
+    candidates_path = tmp_path / "raw_candidates"
+    empty_baseline_path = tmp_path / "empty_baseline"
+    raw_candidates.write.parquet(str(candidates_path))
+    raw_baseline_empty.write.parquet(str(empty_baseline_path))
+
+    # Stub only setup / setup_candidates so libpostal data is not needed;
+    # blocking, scoring, GraphFrames clustering, selection, ID assignment,
+    # cluster mapping, and metrics all run end-to-end.
+    def fake_setup(
+        raw,
+        provider,
+        baseline_provider=None,
+        match_history=True,
+        blocking_resolution=16,
+    ) -> SetupOutput:
+        return SetupOutput(
+            _make_prepared_place_df(spark, candidate_rows, include_base_ids=True),
+            _make_prepared_place_df(spark, [], include_active=True),
+        )
+
+    def fake_setup_candidates(
+        raw_df, provider, blocking_resolution=16
+    ) -> CandidateSetupOutput:
+        return CandidateSetupOutput(_make_prepared_place_df(spark, candidate_rows))
+
+    monkeypatch.setattr(job, "setup", fake_setup)
+    monkeypatch.setattr(job, "setup_candidates", fake_setup_candidates)
+
+    conflation_out = tmp_path / "conflation_empty_baseline"
+    cc_out = tmp_path / "candidate_candidate_run"
+
+    job.run(
+        spark,
+        job.RunConfig.from_params(
+            {
+                "outputPath": str(conflation_out),
+                "input": {"place": [str(candidates_path)]},
+                "baseline": {"place": [str(empty_baseline_path)]},
+                "provider": "acme",
+                "modelJar": full_jar,
+                "mode": "conflation",
+            }
+        ),
+    )
+    job.run(
+        spark,
+        job.RunConfig.from_params(
+            {
+                "outputPath": str(cc_out),
+                "input": {"place": [str(candidates_path)]},
+                "provider": "acme",
+                "modelJar": full_jar,
+                "mode": "candidate_candidate",
+            }
+        ),
+    )
+
+    # 1. Blocking pairs are identical
+    conf_blocking = {
+        (r.id, r.base_id, r.record_type, r.base_record_type)
+        for r in spark.read.parquet(
+            str(conflation_out / "blocking/type=place")
+        ).collect()
+    }
+    cc_blocking = {
+        (r.id, r.base_id, r.record_type, r.base_record_type)
+        for r in spark.read.parquet(str(cc_out / "blocking/type=place")).collect()
+    }
+    assert cc_blocking == conf_blocking
+    assert len(cc_blocking) > 0
+
+    # 2. Scores are identical
+    conf_scores = {
+        (r.id, r.base_id): (r.composite_score, r.prediction)
+        for r in spark.read.parquet(str(conflation_out / "scores/type=place")).collect()
+    }
+    cc_scores = {
+        (r.id, r.base_id): (r.composite_score, r.prediction)
+        for r in spark.read.parquet(str(cc_out / "scores/type=place")).collect()
+    }
+    assert cc_scores.keys() == conf_scores.keys()
+    for pair_key, (score, pred) in conf_scores.items():
+        assert cc_scores[pair_key][0] == pytest.approx(score)
+        assert cc_scores[pair_key][1] == pred
+
+    # 3. Matches pairs and connected-component cluster memberships are identical
+    conf_matches = spark.read.parquet(
+        str(conflation_out / "matches/type=place")
+    ).collect()
+    cc_matches = spark.read.parquet(str(cc_out / "matches/type=place")).collect()
+    assert {(r.id, r.base_id, r.match_type, r.match_sub_type) for r in cc_matches} == {
+        (r.id, r.base_id, r.match_type, r.match_sub_type) for r in conf_matches
+    }
+
+    def cluster_memberships(rows):
+        groups: dict[str, set[str]] = {}
+        for row in rows:
+            members = groups.setdefault(row.cluster_id, set())
+            if row.id is not None:
+                members.add(row.id)
+            if row.base_id is not None:
+                members.add(row.base_id)
+        return {frozenset(m) for m in groups.values()}
+
+    assert cluster_memberships(cc_matches) == cluster_memberships(conf_matches)
+    assert cluster_memberships(cc_matches) == {
+        frozenset({"c1", "c2", "c3"}),
+        frozenset({"c4", "c5"}),
+        frozenset({"c6"}),
+        frozenset({"c7"}),
+    }
+
+    # 4. Surviving candidates match conflation idMap.id, preserving original IDs & schema
+    conf_id_map = spark.read.parquet(str(conflation_out / "idMap/type=place"))
+    conf_surviving_ids = {r.id for r in conf_id_map.collect()}
+    cc_final = spark.read.parquet(str(cc_out / "final/type=place"))
+    assert cc_final.columns == raw_candidates.columns
+    cc_surviving_ids = {r.id for r in cc_final.collect()}
+    assert cc_surviving_ids == conf_surviving_ids
+    assert len(cc_surviving_ids) == 4
+    # No new UUIDs generated: every id in cc_final is an original candidate id
+    assert cc_surviving_ids.issubset({r[0] for r in candidate_rows})
+
+    # 5. candidate_cluster_map covers all candidates, selected == surviving,
+    #    non-selected == conflation fallout
+    cc_map_rows = spark.read.parquet(
+        str(cc_out / "candidate_cluster_map/type=place")
+    ).collect()
+    assert {r.id for r in cc_map_rows} == {r[0] for r in candidate_rows}
+    assert {r.id for r in cc_map_rows if r.id == r.selected_id} == conf_surviving_ids
+    cc_duplicates = {
+        (r.id, r.selected_id) for r in cc_map_rows if r.id != r.selected_id
+    }
+    conf_fallout = {
+        (r.id, r.duplicate_of)
+        for r in spark.read.parquet(
+            str(conflation_out / "fallout/type=place")
+        ).collect()
+    }
+    assert cc_duplicates == conf_fallout
+    assert len(cc_duplicates) == 3
+
+    # 6. Every metric emitted by candidate_candidate matches conflation's metric value
+    conf_metrics = {
+        (r.metric_id, r.sub_partition): r.value
+        for r in spark.read.parquet(
+            str(conflation_out / "metrics/type=place")
+        ).collect()
+    }
+    cc_metrics = {
+        (r.metric_id, r.sub_partition): r.value
+        for r in spark.read.parquet(str(cc_out / "metrics/type=place")).collect()
+    }
+    assert len(cc_metrics) > 0
+    for key, cc_value in cc_metrics.items():
+        assert key in conf_metrics, f"metric {key} missing from conflation output"
+        assert cc_value == pytest.approx(conf_metrics[key]), (
+            f"metric {key} diverged: cc={cc_value}, conflation={conf_metrics[key]}"
+        )
+
+
+def test_two_process_candidate_candidate_then_candidate_baseline_composes_fallout(
+    spark, jar, tmp_path, monkeypatch, restore_job_conf
+):
+    """Feed candidate_candidate outputs or full candidates into candidate_baseline."""
+    full_jar = _build_full_model_jar(jar, tmp_path / "full-model-2step.jar")
+
+    # Distances at equator (1 deg ~ 111.3 km), blocking radius 400m, scoring < 250m:
+    # - c1 (0.0) & c2 (0.0002): ~22m apart -> cluster in CC.
+    # - c3 (0.0039): >400m from c1 & c2 (separate in CC), ~211m from b1 (merges in CB).
+    # - b1 (0.0020) & b2 (0.0022): ~22m apart -> BB match only when enabled.
+    candidate_rows = [
+        ("c1", "blue cafe", 0.0, 0.0, "US", "acme"),
+        ("c2", "blue cafe", 0.0, 0.0002, "US", "acme"),
+        ("c3", "blue cafe", 0.0, 0.0039, "US", "acme"),
+        ("c4", "solo diner", 2.0, 2.0, "US", "acme"),
+    ]
+    baseline_rows = [
+        ("b1", "blue cafe", 0.0, 0.0020, "US", "overture"),
+        ("b2", "blue cafe", 0.0, 0.0022, "US", "overture"),
+    ]
+    candidates_by_id = {r[0]: r for r in candidate_rows}
+
+    raw_candidates = spark.createDataFrame(
+        [(r[0], r[1]) for r in candidate_rows], "id string, raw_name string"
+    )
+    raw_baseline = spark.createDataFrame(
+        [(r[0], r[1]) for r in baseline_rows], "id string, raw_name string"
+    )
+    candidates_path = tmp_path / "raw_candidates"
+    baseline_path = tmp_path / "raw_baseline"
+    raw_candidates.write.parquet(str(candidates_path))
+    raw_baseline.write.parquet(str(baseline_path))
+
+    def fake_setup_candidates(
+        raw_df, provider, blocking_resolution=16
+    ) -> CandidateSetupOutput:
+        ids = {r.id for r in raw_df.select("id").collect()}
+        return CandidateSetupOutput(
+            _make_prepared_place_df(spark, [candidates_by_id[i] for i in sorted(ids)])
+        )
+
+    def fake_setup(
+        raw,
+        provider,
+        baseline_provider=None,
+        match_history=True,
+        blocking_resolution=16,
+    ) -> SetupOutput:
+        ids = {r.id for r in raw.candidates.select("id").collect()}
+        return SetupOutput(
+            _make_prepared_place_df(
+                spark,
+                [candidates_by_id[i] for i in sorted(ids)],
+                include_base_ids=True,
+            ),
+            _make_prepared_place_df(spark, baseline_rows, include_active=True),
+        )
+
+    monkeypatch.setattr(job, "setup_candidates", fake_setup_candidates)
+    monkeypatch.setattr(job, "setup", fake_setup)
+
+    cc_out = tmp_path / "cc_step"
+    job.run(
+        spark,
+        job.RunConfig.from_params(
+            {
+                "outputPath": str(cc_out),
+                "input": {"place": [str(candidates_path)]},
+                "provider": "acme",
+                "modelJar": full_jar,
+                "mode": "candidate_candidate",
+            }
+        ),
+    )
+    # CC merges {c1, c2} and keeps c3 & c4 separate (3 surviving candidates).
+    assert spark.read.parquet(str(cc_out / "final/type=place")).count() == 3
+
+    for include_bb in (False, True):
+        cb_out = tmp_path / f"cb_step_bb_{include_bb}"
+        job.run(
+            spark,
+            job.RunConfig.from_params(
+                {
+                    "outputPath": str(cb_out),
+                    "input": {"place": [str(cc_out / "final/type=place")]},
+                    "baseline": {"place": [str(baseline_path)]},
+                    "candidateClusterMap": {
+                        "place": [str(cc_out / "candidate_cluster_map/type=place")]
+                    },
+                    "includeBaselineBaseline": str(include_bb).lower(),
+                    "provider": "acme",
+                    "modelJar": full_jar,
+                    "mode": "candidate_baseline",
+                }
+            ),
+        )
+        blocking_types = {
+            (r.record_type, r.base_record_type)
+            for r in spark.read.parquet(str(cb_out / "blocking/type=place")).collect()
+        }
+        assert ("candidate", "candidate") not in blocking_types
+        assert (("baseline", "baseline") in blocking_types) is include_bb
+
+        id_map_ids = {
+            r.id for r in spark.read.parquet(str(cb_out / "idMap/type=place")).collect()
+        }
+        fallout_rows = spark.read.parquet(str(cb_out / "fallout/type=place")).collect()
+        fallout_ids = {r.id for r in fallout_rows}
+        # Transitive composition: {c1, c2, c3} collapse to 1 winner, c4 survives.
+        assert len(id_map_ids) == 2
+        assert len(fallout_rows) == 2
+        assert id_map_ids | fallout_ids == {"c1", "c2", "c3", "c4"}
+        assert id_map_ids & fallout_ids == set()
+        assert {r.duplicate_of for r in fallout_rows}.issubset(id_map_ids)
+
+    # Full un-deduplicated candidates can also be fed directly without a cluster map.
+    cb_direct_out = tmp_path / "cb_direct"
+    job.run(
+        spark,
+        job.RunConfig.from_params(
+            {
+                "outputPath": str(cb_direct_out),
+                "input": {"place": [str(candidates_path)]},
+                "baseline": {"place": [str(baseline_path)]},
+                "provider": "acme",
+                "modelJar": full_jar,
+                "mode": "candidate_baseline",
+            }
+        ),
+    )
+    direct_blocking_types = {
+        (r.record_type, r.base_record_type)
+        for r in spark.read.parquet(
+            str(cb_direct_out / "blocking/type=place")
+        ).collect()
+    }
+    assert direct_blocking_types == {("baseline", "candidate")}
+    direct_id_map = {
+        r.id
+        for r in spark.read.parquet(str(cb_direct_out / "idMap/type=place")).collect()
+    }
+    direct_fallout = {
+        r.id
+        for r in spark.read.parquet(str(cb_direct_out / "fallout/type=place")).collect()
+    }
+    assert direct_id_map | direct_fallout == {"c1", "c2", "c3", "c4"}
+    assert direct_id_map & direct_fallout == set()
