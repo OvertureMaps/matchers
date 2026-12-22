@@ -264,3 +264,66 @@ def test_score_distribution(spark):
         == []
     )
     assert places.compute_score_distribution(build_metric_inputs(spark)) == []
+
+
+def test_candidate_only_metrics_run_without_baseline_or_base_ids(spark):
+    candidates = spark.createDataFrame(
+        [("c1",), ("c2",), ("c3",)],
+        "id string",
+    )
+    finalized_candidates = spark.createDataFrame(
+        [("c1", "US"), ("c2", "US"), ("c3", "CA")],
+        "id string, country string",
+    )
+    matches = spark.createDataFrame(
+        [
+            (
+                "k1",
+                "c1",
+                "candidate",
+                "c2",
+                "candidate",
+                "match",
+                "candidate_candidate",
+            ),
+            ("k2", "c3", "candidate", None, None, "nomatch", "nomatch"),
+        ],
+        "cluster_id string, id string, record_type string, base_id string, "
+        "base_record_type string, match_type string, match_sub_type string",
+    )
+    final = spark.createDataFrame([("c1",), ("c3",)], "id string")
+    blocking_pairs = spark.createDataFrame(
+        [("c1", "candidate", "c2", "candidate")],
+        "id string, record_type string, base_id string, base_record_type string",
+    )
+    scores = spark.createDataFrame([(0.95,)], "composite_score double")
+
+    inputs = places.PlacesMetricInputs.from_shared_inputs(
+        shared.MetricInputs(
+            candidates=candidates,
+            baseline=None,
+            finalized_candidates=finalized_candidates,
+            finalized_baseline=None,
+            matches=matches,
+            results=final,
+            provider="acme",
+        ),
+        blocking_pairs=blocking_pairs,
+        scores=scores,
+    )
+    rows = index_metrics_by_key(
+        shared.compute_metrics(inputs, places.CANDIDATE_ONLY_METRICS)
+    )
+    assert rows[("MatchCandidateInputCount", "")] == 3
+    assert rows[("MatchResultsCount", "")] == 2
+    assert rows[("MatchReductionCount", "")] == 1
+    assert rows[("MatchCandidateDuplicates", "")] == 2
+    assert rows[("MatchCandidateDuplicateShare", "")] == pytest.approx(200 / 3)
+    assert rows[("MatchBlockingTotalCandidates", "")] == 3
+    assert rows[("MatchBlockingPassedRate", "")] == pytest.approx(2 / 3)
+    assert rows[("MatchScoreDistribution", "clear_match")] == 1
+    assert ("MatchBaselineInputCount", "") not in rows
+    assert ("MatchBaselineDuplicates", "") not in rows
+    assert ("MatchGERSIdUniquenessCheck", "") not in rows
+    assert rows[("MatchClusterStatsByCountryTotal", "US")] == 1
+    assert rows[("MatchClusterStatsByCountryMax", "US")] == 2

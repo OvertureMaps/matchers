@@ -25,6 +25,8 @@ from overture_matchers.places.blocking import (
     PAIR_COLUMNS,
     SHUFFLE_PARTITIONS_CONF,
     get_blocking_pairs,
+    get_candidate_baseline_blocking_pairs,
+    get_candidate_candidate_blocking_pairs,
     get_linkage_blocking_pairs,
     set_default_shuffle_partitions,
 )
@@ -382,6 +384,86 @@ def test_get_linkage_blocking_pairs_joins_candidates_to_baseline_in_id_order(spa
     } == {
         ("a0", "b1"): ("candidate", "baseline"),
         ("b1", "z1"): ("baseline", "candidate"),
+    }
+
+
+def test_get_candidate_candidate_blocking_pairs_self_joins_candidates_only(spark):
+    candidates = build_places_dataframe(
+        spark,
+        [
+            build_place_record("c1", "blue cafe", 0.0, 0.0),
+            build_place_record("c2", "blue cafe", 0.0, 0.001),
+            build_place_record("c3", "blue cafe", 0.0, 1.0),  # too far
+            build_place_record("c4", "zzzzzz", 0.0, 0.0),  # different name
+        ],
+    )
+    out = get_candidate_candidate_blocking_pairs(
+        candidates,
+        PlacesModel.from_config(CONFIG),
+        compute_unit_idf,
+        select_name_similarity_score,
+    )
+    rows = out.collect()
+    assert "DistanceJoin" in out._jdf.queryExecution().executedPlan().toString()
+    assert {
+        (row.id, row.base_id): (row.record_type, row.base_record_type) for row in rows
+    } == {
+        ("c1", "c2"): ("candidate", "candidate"),
+    }
+
+
+def test_get_candidate_baseline_blocking_pairs_controls_baseline_baseline_and_excludes_cc(
+    spark,
+):
+    candidates = build_places_dataframe(
+        spark,
+        [
+            build_place_record("c1", "blue cafe", 0.0, 0.0),
+            build_place_record("c2", "blue cafe", 0.0, 0.0004),
+        ],
+    )
+    baseline = build_places_dataframe(
+        spark,
+        [
+            build_place_record("b1", "blue cafe", 0.0, 0.0002),
+            build_place_record("b2", "blue cafe", 0.0, 0.0006),
+        ],
+    )
+    cb_only = get_candidate_baseline_blocking_pairs(
+        candidates,
+        baseline,
+        PlacesModel.from_config(CONFIG),
+        compute_unit_idf,
+        select_name_similarity_score,
+        include_baseline_baseline=False,
+    )
+    assert {
+        (row.id, row.base_id): (row.record_type, row.base_record_type)
+        for row in cb_only.collect()
+    } == {
+        ("b1", "c1"): ("baseline", "candidate"),
+        ("b1", "c2"): ("baseline", "candidate"),
+        ("b2", "c1"): ("baseline", "candidate"),
+        ("b2", "c2"): ("baseline", "candidate"),
+    }
+
+    cb_and_bb = get_candidate_baseline_blocking_pairs(
+        candidates,
+        baseline,
+        PlacesModel.from_config(CONFIG),
+        compute_unit_idf,
+        select_name_similarity_score,
+        include_baseline_baseline=True,
+    )
+    assert {
+        (row.id, row.base_id): (row.record_type, row.base_record_type)
+        for row in cb_and_bb.collect()
+    } == {
+        ("b1", "b2"): ("baseline", "baseline"),
+        ("b1", "c1"): ("baseline", "candidate"),
+        ("b1", "c2"): ("baseline", "candidate"),
+        ("b2", "c1"): ("baseline", "candidate"),
+        ("b2", "c2"): ("baseline", "candidate"),
     }
 
 

@@ -237,3 +237,163 @@ def select_best_matches_and_fallout(
         .distinct()
     )
     return selected_matches.select("id", "base_id"), fallout
+
+
+def select_candidate_clusters_and_map(
+    matches: DataFrame,
+) -> tuple[DataFrame, DataFrame]:
+    """Select one surviving candidate per candidate-only cluster and build the full map.
+
+    Args:
+        matches: Match pairs from candidate-candidate matching (only
+            ``candidate_candidate`` and ``nomatch`` rows).
+
+    Returns:
+        ``(selected_ids, candidate_cluster_map)``. ``selected_ids`` has ``id``
+        for each cluster's surviving candidate. ``candidate_cluster_map`` has
+        ``id``, ``selected_id``, and ``cluster_id`` for every input candidate
+        (singletons and selected candidates map to themselves).
+
+    Raises:
+        ValueError: ``matches`` contains a cluster with non-candidate pairs or
+            a repeated ``nomatch`` ``cluster_id``.
+    """
+    classified = _classify_clusters(matches).cache()
+    unexpected_clusters = [
+        row["cluster_id"]
+        for row in classified.where(
+            ~F.col("_cluster_type").isin("nomatch", "candidate_only")
+        )
+        .select("cluster_id")
+        .distinct()
+        .limit(5)
+        .collect()
+    ]
+    if unexpected_clusters:
+        raise ValueError(
+            "candidate-candidate clusters may only contain candidate_candidate or "
+            f"nomatch rows, found unexpected clusters {unexpected_clusters}"
+        )
+    selected_by_cluster = (
+        _select_no_matches(classified)
+        .unionByName(_select_best_inner_candidate(classified))
+        .select("cluster_id", F.col("id").alias("selected_id"))
+        .cache()
+    )
+    candidate_ids_by_cluster = _extract_pair_side_ids(
+        classified.where(F.col("_cluster_type") == "nomatch")
+    ).unionByName(
+        _extract_pair_side_ids(
+            classified.where(F.col("_cluster_type") == "candidate_only"),
+            candidates_only=False,
+        )
+    )
+    candidate_cluster_map = (
+        _join_on_cluster_id(candidate_ids_by_cluster, selected_by_cluster)
+        .select("id", "selected_id", "cluster_id")
+        .distinct()
+    )
+    selected_ids = selected_by_cluster.select(F.col("selected_id").alias("id"))
+    return selected_ids, candidate_cluster_map
+
+
+def validate_candidate_cluster_map(
+    candidate_cluster_map: DataFrame, candidates: DataFrame
+) -> None:
+    """Validate that ``candidate_cluster_map`` is well-formed and matches ``candidates``.
+
+    Checks that ``id`` and ``selected_id`` are present and non-null, ``id`` is
+    unique, every ``selected_id`` maps to itself, and the distinct
+    ``selected_id`` values match ``candidates.id`` exactly.
+    """
+    missing_columns = {"id", "selected_id"} - set(candidate_cluster_map.columns)
+    if missing_columns:
+        raise ValueError(
+            f"candidateClusterMap is missing required columns: {sorted(missing_columns)}"
+        )
+    counts = candidate_cluster_map.agg(
+        F.count(F.lit(1)).alias("rows"),
+        F.count("id").alias("non_null_ids"),
+        F.count_distinct("id").alias("distinct_ids"),
+        F.count("selected_id").alias("non_null_selected_ids"),
+    ).first()
+    null_ids = counts["rows"] - counts["non_null_ids"]
+    repeated_ids = counts["non_null_ids"] - counts["distinct_ids"]
+    null_selected_ids = counts["rows"] - counts["non_null_selected_ids"]
+    if null_ids or repeated_ids or null_selected_ids:
+        raise ValueError(
+            f"candidateClusterMap has {null_ids} null ids, "
+            f"{repeated_ids} repeated ids, and {null_selected_ids} null selected_ids"
+        )
+    selected_ids = candidate_cluster_map.select(
+        F.col("selected_id").alias("id")
+    ).distinct()
+    self_mapped = candidate_cluster_map.where(
+        F.col("id") == F.col("selected_id")
+    ).select("id")
+    non_self_selected = [
+        row["id"]
+        for row in selected_ids.join(self_mapped, "id", "left_anti").limit(5).collect()
+    ]
+    if non_self_selected:
+        raise ValueError(
+            "candidateClusterMap selected_ids must map to themselves, for example "
+            f"{non_self_selected}"
+        )
+    candidate_ids = candidates.select("id")
+    missing_from_candidates = [
+        row["id"]
+        for row in selected_ids.join(candidate_ids, "id", "left_anti")
+        .limit(5)
+        .collect()
+    ]
+    if missing_from_candidates:
+        raise ValueError(
+            "candidateClusterMap selected_ids are missing from input candidates, "
+            f"for example {missing_from_candidates}"
+        )
+    unmapped_candidates = [
+        row["id"]
+        for row in candidate_ids.join(selected_ids, "id", "left_anti")
+        .limit(5)
+        .collect()
+    ]
+    if unmapped_candidates:
+        raise ValueError(
+            "input candidates are not selected_ids in candidateClusterMap, "
+            f"for example {unmapped_candidates}"
+        )
+
+
+def compose_fallout_with_candidate_cluster_map(
+    selected_matches: DataFrame,
+    fallout: DataFrame,
+    candidate_cluster_map: DataFrame,
+) -> DataFrame:
+    """Compose candidate-baseline ``fallout`` with a prior candidate-candidate map.
+
+    Every non-selected candidate from candidate-candidate maps transitively to
+    the surviving candidate selected in candidate-baseline: if ``c4`` mapped to
+    ``c3`` in candidate-candidate and ``c3`` fell out to ``c1`` in
+    candidate-baseline, the composed fallout maps ``c4`` to ``c1``.
+    """
+    cb_resolution = selected_matches.select(
+        F.col("id").alias("_cb_id"),
+        F.col("id").alias("duplicate_of"),
+    ).unionByName(
+        fallout.select(
+            F.col("id").alias("_cb_id"),
+            F.col("duplicate_of"),
+        )
+    )
+    cc_duplicates = candidate_cluster_map.where(
+        F.col("id") != F.col("selected_id")
+    ).select("id", "selected_id")
+    resolved_cc_fallout = cc_duplicates.join(
+        cb_resolution,
+        cc_duplicates["selected_id"] == cb_resolution["_cb_id"],
+        "inner",
+    ).select(cc_duplicates["id"], cb_resolution["duplicate_of"])
+    return (
+        fallout.select("id", "duplicate_of").unionByName(resolved_cc_fallout).distinct()
+    )
