@@ -59,6 +59,13 @@ def select_accepted_pairs(
     return selected.where(F.col("prediction") >= 1)
 
 
+def extract_accepted_pairs_from_matches(matches: DataFrame) -> DataFrame:
+    """Project accepted ``match`` rows from ``matches`` back to the scored-pair schema."""
+    return select_accepted_pairs(
+        matches.where(F.col("match_type") == MATCH).withColumn("prediction", F.lit(1))
+    )
+
+
 def _classify_match_sub_type(
     pair_id: Column, record_type: Column, base_record_type: Column
 ) -> Column:

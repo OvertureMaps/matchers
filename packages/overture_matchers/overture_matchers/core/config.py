@@ -39,6 +39,7 @@ _PARAM_FIELDS = {
     "mode": "mode",
     "includeBaselineBaseline": "include_baseline_baseline",
     "candidateClusterMap": "candidate_cluster_map",
+    "candidateCandidateRunPath": "candidate_candidate_run_path",
 }
 _REQUIRED = ("output_path", "input", "provider")
 _BOOLS = ("match_history", "output_debug", "include_baseline_baseline")
@@ -157,7 +158,14 @@ class RunConfig:
         candidate_cluster_map: Optional candidate cluster map from a prior
             ``candidate_candidate`` run, keyed by feature type. Used in
             ``candidate_baseline`` mode to compose ``fallout`` back to all
-            original candidates.
+            original candidates. Mutually exclusive with
+            ``candidate_candidate_run_path``.
+        candidate_candidate_run_path: Optional output folder of a prior
+            ``candidate_candidate`` run. Used in ``candidate_baseline`` mode
+            to read ``candidate_cluster_map``, ``candidates``, and ``matches``
+            so the Step 2 run folder contains all original candidates, unified
+            matches, composed fallout, and full-corpus metrics. Mutually
+            exclusive with ``candidate_cluster_map``.
     """
 
     output_path: str
@@ -176,6 +184,7 @@ class RunConfig:
     mode: MatchingMode = MatchingMode.CONFLATION
     include_baseline_baseline: bool = False
     candidate_cluster_map: dict[str, list[str]] | None = None
+    candidate_candidate_run_path: str | None = None
 
     @classmethod
     def from_params(cls, params: dict[str, Any]) -> RunConfig:
@@ -200,6 +209,10 @@ class RunConfig:
         if missing:
             raise ValueError(f"missing required params: {missing}")
         values["output_path"] = rewrite_s3_to_s3a(values["output_path"].rstrip("/"))
+        if "candidate_candidate_run_path" in values:
+            values["candidate_candidate_run_path"] = rewrite_s3_to_s3a(
+                values["candidate_candidate_run_path"].rstrip("/")
+            )
         for field in ("previous_metrics_path", "model_jar", "model_tests_jar"):
             if field in values:
                 values[field] = rewrite_s3_to_s3a(values[field])
@@ -229,6 +242,17 @@ class RunConfig:
                 raise ValueError(
                     "candidateClusterMap can only be set in candidate_baseline mode"
                 )
+            if "candidate_candidate_run_path" in values:
+                raise ValueError(
+                    "candidateCandidateRunPath can only be set in candidate_baseline mode"
+                )
+        if (
+            "candidate_candidate_run_path" in values
+            and "candidate_cluster_map" in values
+        ):
+            raise ValueError(
+                "candidateCandidateRunPath and candidateClusterMap are mutually exclusive"
+            )
         return cls(**values)
 
     def to_json(self, spark: SparkSession) -> str:

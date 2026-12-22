@@ -12,6 +12,7 @@ from overture_matchers.places.matches import (
     build_linkage_match_results,
     build_match_results,
     build_no_match_rows,
+    extract_accepted_pairs_from_matches,
     select_accepted_pairs,
 )
 from overture_matchers.prematch import BASELINE, CANDIDATE
@@ -82,6 +83,29 @@ def test_select_accepted_pairs_keeps_predicted_matches_and_history(spark):
     without_history = select_accepted_pairs(scores, None)
     assert dict(without_history.dtypes) == EXPECTED_SCORED_PAIR_DTYPES
     assert [row.id for row in without_history.collect()] == ["a"]
+
+
+def test_extract_accepted_pairs_from_matches_projects_match_rows_only(spark):
+    accepted = build_accepted_pairs(
+        spark,
+        ("c1", CANDIDATE, "c2", CANDIDATE),
+    )
+    candidates = spark.createDataFrame(
+        [("c1", "p"), ("c2", "p"), ("c3", "p")], "id string, provider string"
+    )
+    matches = build_match_results(accepted, candidates)
+    extracted = extract_accepted_pairs_from_matches(matches)
+    assert dict(extracted.dtypes) == EXPECTED_SCORED_PAIR_DTYPES
+    rows = extracted.collect()
+    assert len(rows) == 1
+    assert (
+        rows[0].id,
+        rows[0].record_type,
+        rows[0].base_id,
+        rows[0].base_record_type,
+        rows[0].composite_score,
+        rows[0].prediction,
+    ) == ("c1", CANDIDATE, "c2", CANDIDATE, 0.5, 1)
 
 
 def test_build_clustered_match_rows_swaps_baseline_candidate_pairs_and_sets_sub_types(

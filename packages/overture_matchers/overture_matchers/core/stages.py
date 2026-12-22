@@ -31,12 +31,6 @@ class SetupOutput(NamedTuple):
     baseline: DataFrame
 
 
-class CandidateSetupOutput(NamedTuple):
-    """Candidates after candidate-only setup."""
-
-    candidates: DataFrame
-
-
 class MatchingOutput(NamedTuple):
     """Match results."""
 

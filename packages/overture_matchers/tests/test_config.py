@@ -39,6 +39,7 @@ def test_from_params_fills_defaults_and_parses_types():
     assert cc_config.baseline is None
     assert cc_config.include_baseline_baseline is False
     assert cc_config.candidate_cluster_map is None
+    assert cc_config.candidate_candidate_run_path is None
 
     cb_config = RunConfig.from_params(
         PARAMS
@@ -53,6 +54,17 @@ def test_from_params_fills_defaults_and_parses_types():
     assert cb_config.candidate_cluster_map == {
         "place": ["s3a://b/cc/candidate_cluster_map/type=place"]
     }
+    assert cb_config.candidate_candidate_run_path is None
+
+    cb_run_path_config = RunConfig.from_params(
+        PARAMS
+        | {
+            "mode": "candidate_baseline",
+            "candidateCandidateRunPath": "s3://b/cc_run/",
+        }
+    )
+    assert cb_run_path_config.candidate_candidate_run_path == "s3a://b/cc_run"
+    assert cb_run_path_config.candidate_cluster_map is None
     assert (
         RunConfig.from_params(PARAMS | {"outputDebug": "false"}).output_debug is False
     )
@@ -144,6 +156,19 @@ def test_from_params_rejects_missing_required_bad_bool_and_bad_map():
             RunConfig.from_params(
                 non_cb_params | {"candidateClusterMap": {"place": "/tmp/map"}}
             )
+        with pytest.raises(ValueError, match="candidateCandidateRunPath"):
+            RunConfig.from_params(
+                non_cb_params | {"candidateCandidateRunPath": "/tmp/cc_run"}
+            )
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        RunConfig.from_params(
+            PARAMS
+            | {
+                "mode": "candidate_baseline",
+                "candidateClusterMap": {"place": "/tmp/map"},
+                "candidateCandidateRunPath": "/tmp/cc_run",
+            }
+        )
 
 
 def test_for_run_writes_config_json_with_lineage(spark, tmp_path):

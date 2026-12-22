@@ -26,7 +26,6 @@ from overture_matchers.core.local import run_local
 from overture_matchers.core.stages import (
     AssignIdsOutput,
     CandidateClusterOutput,
-    CandidateSetupOutput,
     MatchingOutput,
     MetricsOutput,
     RawInputs,
@@ -51,6 +50,7 @@ from overture_matchers.places.blocking import (
 from overture_matchers.places.matches import (
     build_linkage_match_results,
     build_match_results,
+    extract_accepted_pairs_from_matches,
     select_accepted_pairs,
 )
 from overture_matchers.places.metrics import CANDIDATE_ONLY_METRICS, METRICS
@@ -114,6 +114,7 @@ def setup(
     baseline_provider: str | None = None,
     match_history: bool = True,
     blocking_resolution: int = BLOCKING_RESOLUTION,
+    prior_cc_candidates: DataFrame | None = None,
 ) -> SetupOutput:
     """Normalize candidates and baseline, and attach history matches if asked.
 
@@ -125,6 +126,10 @@ def setup(
         match_history: Whether to fill ``base_ids`` from the baseline. Only
             setup reads this flag.
         blocking_resolution: Quadkey zoom for ``blocking_keys`` and ``signature``.
+        prior_cc_candidates: Optional prepared ``candidates`` from a prior
+            ``candidate_candidate`` run. Candidates dropped in that run are
+            unioned in with a null ``base_ids`` column without re-running
+            normalization.
 
     Returns:
         Candidates with ``base_ids``, and the baseline with ``active``.
@@ -151,6 +156,11 @@ def setup(
         baseline,
         match_history,
     )
+    if prior_cc_candidates is not None:
+        dropped_candidates = prior_cc_candidates.join(
+            candidates.select("id"), "id", "left_anti"
+        ).withColumn("base_ids", F.lit(None).cast("array<string>"))
+        candidates = candidates.unionByName(dropped_candidates)
     return SetupOutput(candidates, baseline)
 
 
@@ -158,17 +168,19 @@ def setup_candidates(
     raw_candidates: DataFrame,
     provider: str,
     blocking_resolution: int = BLOCKING_RESOLUTION,
-) -> CandidateSetupOutput:
-    """Normalize candidates for candidate-only matching without a baseline."""
+) -> SetupOutput:
+    """Normalize candidates for candidate-only matching and write an empty baseline."""
     spark = raw_candidates.sparkSession
     ship_libpostal_data_to_workers(spark)
     register_text_udfs(spark)
     text_functions = bind_jvm_text_functions()
-    return CandidateSetupOutput(
-        prepare_candidates(
-            raw_candidates, provider, text_functions, blocking_resolution
-        )
+    candidates = prepare_candidates(
+        raw_candidates, provider, text_functions, blocking_resolution
     )
+    empty_baseline = spark.createDataFrame(
+        [], candidates.withColumn("active", F.lit(1)).schema
+    )
+    return SetupOutput(candidates, empty_baseline)
 
 
 def get_jar_file_name(jar: str) -> str:
@@ -313,7 +325,7 @@ def matching(
 
 
 def match_candidate_candidate(
-    prepared: CandidateSetupOutput,
+    prepared: SetupOutput,
     model_jar: str,
     output_path: str | None = None,
     embeddings_cache_table: str | None = None,
@@ -342,10 +354,29 @@ def match_candidate_baseline(
     embeddings_cache_table: str | None = None,
     output_debug: bool = True,
     include_baseline_baseline: bool = False,
+    prior_cc_cluster_map: DataFrame | None = None,
+    prior_cc_matches: DataFrame | None = None,
 ) -> MatchingOutput:
-    """Pair candidates against baseline (and optionally baseline against baseline) and cluster."""
+    """Pair candidates against baseline (and optionally baseline against baseline) and cluster.
+
+    When ``prior_cc_cluster_map`` and ``prior_cc_matches`` are supplied (via
+    ``candidateCandidateRunPath``), only surviving candidates from the prior
+    ``candidate_candidate`` run are blocked and scored against the baseline,
+    while prior candidate-candidate match edges are unioned before clustering
+    so ``matches`` contains unified clusters across all original candidates.
+    """
+    if (prior_cc_cluster_map is None) != (prior_cc_matches is None):
+        raise ValueError(
+            "prior_cc_cluster_map and prior_cc_matches must either both be set or both be None"
+        )
+    candidates_to_match = prepared.candidates
+    if prior_cc_cluster_map is not None:
+        surviving_ids = prior_cc_cluster_map.where(
+            F.col("id") == F.col("selected_id")
+        ).select("id")
+        candidates_to_match = prepared.candidates.join(surviving_ids, "id", "left_semi")
     accepted_pairs = _score_and_accept_pairs(
-        prepared.candidates,
+        candidates_to_match,
         prepared.baseline,
         model_jar,
         partial(
@@ -356,6 +387,10 @@ def match_candidate_baseline(
         embeddings_cache_table=embeddings_cache_table,
         output_debug=output_debug,
     )
+    if prior_cc_matches is not None:
+        accepted_pairs = accepted_pairs.unionByName(
+            extract_accepted_pairs_from_matches(prior_cc_matches)
+        ).persist(StorageLevel.MEMORY_AND_DISK)
     return MatchingOutput(build_match_results(accepted_pairs, prepared.candidates))
 
 
@@ -468,7 +503,7 @@ def metrics(
 
 def metrics_candidate_candidate(
     raw_candidates: DataFrame,
-    prepared: CandidateSetupOutput,
+    prepared: SetupOutput,
     matched: MatchingOutput,
     clustered: CandidateClusterOutput,
     provider: str,
@@ -567,25 +602,42 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         spark.read.parquet(*config.input[FEATURE_TYPE]),
         spark.read.parquet(*config.baseline[FEATURE_TYPE]),
     )
-    candidate_cluster_map = (
-        spark.read.parquet(*config.candidate_cluster_map[FEATURE_TYPE])
-        if config.candidate_cluster_map is not None
-        else None
-    )
+    prior_cc_candidates: DataFrame | None = None
+    prior_cc_matches: DataFrame | None = None
+    if config.candidate_candidate_run_path is not None:
+        cc_run_path = config.candidate_candidate_run_path
+        candidate_cluster_map = io.read_output(
+            spark, cc_run_path, "candidate_cluster_map", FEATURE_TYPE
+        )
+        prior_cc_candidates = io.read_output(
+            spark, cc_run_path, "candidates", FEATURE_TYPE
+        )
+        prior_cc_matches = io.read_output(spark, cc_run_path, "matches", FEATURE_TYPE)
+    elif config.candidate_cluster_map is not None:
+        candidate_cluster_map = spark.read.parquet(
+            *config.candidate_cluster_map[FEATURE_TYPE]
+        )
+    else:
+        candidate_cluster_map = None
     if candidate_cluster_map is not None and not io.stage_is_done(
         spark, config.output_path, "setup", FEATURE_TYPE
     ):
         validate_candidate_cluster_map(candidate_cluster_map, raw.candidates)
+    setup_kwargs: dict[str, object] = {
+        "provider": config.provider,
+        "baseline_provider": config.baseline_provider,
+        "match_history": config.match_history,
+        "blocking_resolution": config.blocking_resolution or BLOCKING_RESOLUTION,
+    }
+    if prior_cc_candidates is not None:
+        setup_kwargs["prior_cc_candidates"] = prior_cc_candidates
     prepared = run_stage(
         spark,
         config,
         FEATURE_TYPE,
         setup,
         raw,
-        provider=config.provider,
-        baseline_provider=config.baseline_provider,
-        match_history=config.match_history,
-        blocking_resolution=config.blocking_resolution or BLOCKING_RESOLUTION,
+        **setup_kwargs,
     )
     if config.mode == MatchingMode.LINKAGE:
         run_stage(
@@ -601,17 +653,23 @@ def run(spark: SparkSession, config: RunConfig) -> None:
         )
         return
     if config.mode == MatchingMode.CANDIDATE_BASELINE:
+        cb_match_kwargs: dict[str, object] = {
+            "model_jar": config.model_jar,
+            "output_path": config.output_path,
+            "embeddings_cache_table": config.embeddings_cache_table,
+            "output_debug": config.output_debug,
+            "include_baseline_baseline": config.include_baseline_baseline,
+        }
+        if prior_cc_matches is not None:
+            cb_match_kwargs["prior_cc_cluster_map"] = candidate_cluster_map
+            cb_match_kwargs["prior_cc_matches"] = prior_cc_matches
         matched = run_stage(
             spark,
             config,
             FEATURE_TYPE,
             match_candidate_baseline,
             prepared,
-            model_jar=config.model_jar,
-            output_path=config.output_path,
-            embeddings_cache_table=config.embeddings_cache_table,
-            output_debug=config.output_debug,
-            include_baseline_baseline=config.include_baseline_baseline,
+            **cb_match_kwargs,
         )
     else:
         matched = run_stage(
@@ -641,12 +699,17 @@ def run(spark: SparkSession, config: RunConfig) -> None:
     )
     # Metrics reads the written outputs, so the selection caches are no longer needed.
     spark.catalog.clearCache()
+    metrics_raw = (
+        RawInputs(prepared.candidates, raw.baseline)
+        if config.candidate_candidate_run_path is not None
+        else raw
+    )
     run_stage(
         spark,
         config,
         FEATURE_TYPE,
         metrics,
-        raw,
+        metrics_raw,
         prepared,
         matched,
         assigned,
