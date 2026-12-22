@@ -601,7 +601,7 @@ wheels = [
 
 [[package]]
 name = "overture-core"
-version = "2.7.0"
+version = "3.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "boto3" },
@@ -612,9 +612,9 @@ dependencies = [
     { name = "requests" },
     { name = "sqlglot" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/63/6b/e0dcf80ca30ac681936bd47f54983c8b25ab6697e410b422e8b2dcba205d/overture_core-2.7.0.tar.gz", hash = "sha256:928881d84bb9401a8494b3343b6ca3bc51747dee8c454a0ad13fed094d0a9b08", size = 406898, upload-time = "2026-12-07T21:46:01.29Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b7/9d/b9e9c66c1ed7eb52f7f51c325e3f1954a51feee9669fa8f0cd260482c224/overture_core-3.0.0.tar.gz", hash = "sha256:3886049d4c3d53bf87ecb48e2cd946c90cfb3b544ea2d27d7439ce098b6d0a6e", size = 427225, upload-time = "2026-12-14T19:58:28.873Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ce/14/29676a9d186afc1185a08123e0fb5bb45f0de1a87dcbe5a45cd35d6a9fec/overture_core-2.7.0-py3-none-any.whl", hash = "sha256:852ac5b76ff7cbf9477a6a81a51b4de51df1422f42d9ffd2697e2587c375c587", size = 138174, upload-time = "2026-12-07T21:45:59.407Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/3d/0490f6e5d4e22c458dc47d35d641d74d4b3f61fade83c4096f6ca05be212/overture_core-3.0.0-py3-none-any.whl", hash = "sha256:9d210558f290b76c185872b3521f95823d058b07e3d52334fca05647690ebdf8", size = 150262, upload-time = "2026-12-14T19:58:27.524Z" },
 ]
 
 [package.optional-dependencies]
