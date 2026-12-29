@@ -601,7 +601,7 @@ wheels = [
 
 [[package]]
 name = "overture-core"
-version = "3.0.0"
+version = "3.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "boto3" },
@@ -612,9 +612,9 @@ dependencies = [
     { name = "requests" },
     { name = "sqlglot" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b7/9d/b9e9c66c1ed7eb52f7f51c325e3f1954a51feee9669fa8f0cd260482c224/overture_core-3.0.0.tar.gz", hash = "sha256:3886049d4c3d53bf87ecb48e2cd946c90cfb3b544ea2d27d7439ce098b6d0a6e", size = 427225, upload-time = "2026-12-14T19:58:28.873Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/e6/7498fac41c839864537bcb15b509e74bda3c63656fe71bb27ef2201fb9bf/overture_core-3.2.1.tar.gz", hash = "sha256:f1cee74d4746e98768ebafab6820087aaf198bca59d6c6c9366eb434b33c39b0", size = 434539, upload-time = "2026-12-21T17:34:14.361Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4d/3d/0490f6e5d4e22c458dc47d35d641d74d4b3f61fade83c4096f6ca05be212/overture_core-3.0.0-py3-none-any.whl", hash = "sha256:9d210558f290b76c185872b3521f95823d058b07e3d52334fca05647690ebdf8", size = 150262, upload-time = "2026-12-14T19:58:27.524Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/be/8164d3f2271defa79be56f547b671aa8fe4e8c60f4bc73cb1667295d4444/overture_core-3.2.1-py3-none-any.whl", hash = "sha256:90ef503590c1675594e48c406efb1f4a1d37c3fda97b0f75b41998185d7138c4", size = 155378, upload-time = "2026-12-21T17:34:12.999Z" },
 ]
 
 [package.optional-dependencies]
@@ -690,14 +690,14 @@ wheels = [
 
 [[package]]
 name = "overture-spark"
-version = "1.6.0"
+version = "1.7.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "overture-core", extra = ["test-area"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/00/30/42a6ab59976997eb2f1d5359b6f5b7de0e4ef18f1ee8d80da2b528694ddf/overture_spark-1.6.0.tar.gz", hash = "sha256:fc59fc0427952adfdb5eb67954fee655fd3581919afcff19b41c0a2ee2ed9551", size = 216134, upload-time = "2026-12-14T17:30:03.904Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/30/8a42d4cce15fa80e8f814df71f299028cf9ab35dbfa63294b2cb336c3628/overture_spark-1.7.4.tar.gz", hash = "sha256:3802d0bc1302c4a47fab13e77da1de0fd924badc03c101436c902c5a2ff2652d", size = 235834, upload-time = "2026-12-21T17:34:21.868Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ed/98/04b30ffaeead2f773c0d4e10441199ffc33ea024f94b6633b2d4d89e8b74/overture_spark-1.6.0-py3-none-any.whl", hash = "sha256:52d710b209ef92b2670b59f46c1a5e9877bbe5c61c8442bd7b5a46c5ce11f3b7", size = 27790, upload-time = "2026-12-14T17:30:02.662Z" },
+    { url = "https://files.pythonhosted.org/packages/52/ed/dcfe77021609ada921d46a36d64aa8828fb33a7fc449bee1872549ebf9dc/overture_spark-1.7.4-py3-none-any.whl", hash = "sha256:e46db1de8c57928e79b47eba4aeaecf81f082a62a1513cbbd08c5f37bdead4f0", size = 41305, upload-time = "2026-12-21T17:34:20.792Z" },
 ]
 
 [[package]]
@@ -765,11 +765,11 @@ wheels = [
 
 [[package]]
 name = "phonenumbers"
-version = "9.0.45"
+version = "9.0.46"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/94/92/a6abb78a4dc88b5d25d5f98876b0fd703c551d639060e8a2662942081c6e/phonenumbers-9.0.45.tar.gz", hash = "sha256:965de6fdf10f5f6f2278154ad461713204f75e197f9fa8244710c52808a48794", size = 2315914, upload-time = "2026-12-04T11:24:15.651Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9a/62/cd8ba4905e5432ceea95b997cfeec878b8899d1f82c65ae72f9ef229c358/phonenumbers-9.0.46.tar.gz", hash = "sha256:8d06606ae07b942d7b0824f22ca07e42e434ab13d3fc72a2ae7f4f577c4f0dfb", size = 2227626, upload-time = "2026-12-21T11:42:04.396Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/92/f4/a5e4b654e532aeeb559f75d1a48b42c13e7aba211895b60751f30176bcdb/phonenumbers-9.0.45-py2.py3-none-any.whl", hash = "sha256:2bfce602d4256317daedaf54749d09c37dca6013f2d35b6c640b763206f93b80", size = 2596396, upload-time = "2026-12-04T11:24:12.584Z" },
+    { url = "https://files.pythonhosted.org/packages/28/3a/77a13bee1669b218842e2ec49f1e8c13fc35585863d7faf39f78645fc726/phonenumbers-9.0.46-py2.py3-none-any.whl", hash = "sha256:d136471fcdcffcb335afe2707fbb741cc6e607186ca0e067922714a4ff352b83", size = 2498927, upload-time = "2026-12-21T11:42:02.831Z" },
 ]
 
 [[package]]
