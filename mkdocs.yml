@@ -1,0 +1,110 @@
+site_name: matchers
+site_description: Documentation and API reference for Overture Maps Foundation's Python matchers.
+site_url: https://labs.overturemaps.org/matchers/
+repo_url: https://github.com/OvertureMaps/matchers
+repo_name: OvertureMaps/matchers
+edit_uri: ""
+copyright: <a href="https://overturemaps.org">Overture Maps Foundation</a>
+
+# A new package needs an entry here, under `mkdocstrings.paths` and
+# `api-autonav.modules`, a page in docs/ that includes its README, and links in
+# docs/index.md and docs/reference/index.md. Pages under docs/<package>/ mirror
+# packages/<package>/, so the relative links between them keep working.
+nav:
+  - Home: index.md
+  - overture_matchers:
+      - overture_matchers/README.md
+      - Places job: overture_matchers/docs/places.md
+      - Run reference: overture_matchers/docs/run-reference.md
+      - How reruns work: overture_matchers/docs/reruns.md
+  - Python migration: python-migration.md
+  # api-autonav appends a section per package, generated from docstrings.
+  - API Reference:
+      - reference/index.md
+
+theme:
+  name: material
+  logo: assets/logo.png
+  favicon: assets/favicon.png
+  font:
+    text: Montserrat
+    code: Roboto Mono
+  # The first entry is the default; the header button switches between the two.
+  palette:
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - content.code.copy
+    - navigation.indexes
+    - navigation.tabs
+    - navigation.top
+
+extra_css:
+  - stylesheets/overture.css
+
+extra:
+  generator: false
+
+# docs/README.md is the repository's GitHub front page, and it and
+# PACKAGE_VERSIONING.md link to files outside the site.
+exclude_docs: |
+  /README.md
+  /PACKAGE_VERSIONING.md
+  assets/hero.svg
+
+plugins:
+  - search
+  - include-markdown
+  - mkdocstrings:
+      handlers:
+        python:
+          paths:
+            - packages/overture_matchers
+          inventories:
+            - https://docs.python.org/3/objects.inv
+          options:
+            docstring_style: google
+            filters: ["!^_"]
+            members_order: source
+            merge_init_into_class: true
+            separate_signature: true
+            show_if_no_docstring: true
+            show_root_heading: false
+            show_root_toc_entry: false
+            show_signature_annotations: true
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+  - api-autonav:
+      modules:
+        - packages/overture_matchers/overture_matchers
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  # Renders GitHub's `> [!WARNING]` callouts, which the package docs use.
+  - pymdownx.quotes:
+      callouts: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+validation:
+  links:
+    anchors: warn

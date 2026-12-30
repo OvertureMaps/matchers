@@ -47,47 +47,27 @@ python -m overture_matchers.places.job params.json
 
 The first local run downloads the Sedona and hadoop-aws jars from Maven into `~/.ivy2` (about 750 MB).
 
-Every job param and the run folder layout are in the [run reference](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_matchers/docs/run-reference.md).
-
-## Modules
-
-<!--
-When adding or editing a row: describe the module's scope (what kind of code
-belongs here), not an inventory of current functions. The table should
-stay accurate as modules grow. Technical detail goes in docs/, not here.
--->
-
-| Module | Scope |
-| --- | --- |
-| `core.config` | `RunConfig`, the settings for one run: parsing and validating job params, and guarding run folders against reruns with different params. |
-| `core.stages` | The typed outputs each stage returns, and `run_stage`, which runs each stage, writes the stage's outputs, marks the stage done and skips finished stages on reruns. |
-| `core.io` | Reads and writes inside the run folder: output paths, stage markers and lineage-cutting checkpoints. |
-| `core.local` | Running a job on a local Sedona session from a JSON params file. |
-| `clustering` | Match-result vocabulary and connected components over accepted pairs. |
-| `ids` | Assigning GERS IDs to the selected matches. |
-| `metrics` | Run metrics every theme shares, and turning metrics into output rows. |
-| `prematch` | Pairs accepted before blocking and scoring, such as history matches. |
-| `sketches` | Readers for the Spark sketches that ship in a model jar. |
-| `places` | The places matcher. |
-
-`core` is the run plumbing every theme shares. Each theme has its own subpackage with a `job` module.
+Every job param and the run folder layout are in the [run reference](https://labs.overturemaps.org/matchers/overture_matchers/docs/run-reference/).
 
 ## Jobs
 
+`core` is the run plumbing every theme shares. Each theme has its own subpackage with a `job` module. Every module is described in the [API reference](https://labs.overturemaps.org/matchers/reference/overture_matchers/).
+
 | Job | Feature types | Detail |
 | --- | --- | --- |
-| `places.job.PlacesMatchingJob` | `place` | [Places job](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_matchers/docs/places.md) |
+| `places.job.PlacesMatchingJob` | `place` | [Places job](https://labs.overturemaps.org/matchers/overture_matchers/docs/places/) |
 
 ## Documentation
 
-Technical detail lives in the package's [docs directory](https://github.com/OvertureMaps/matchers/tree/main/packages/overture_matchers/docs), grouped by what the reader needs:
+The [docs site](https://labs.overturemaps.org/matchers/) has the guides and the API reference:
 
 | Need | Page |
 | --- | --- |
-| Look up a param or the run folder layout | [Run reference](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_matchers/docs/run-reference.md) |
-| Look up a job's stages and outputs | [Places job](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_matchers/docs/places.md) |
-| Understand how runs resume | [How reruns work](https://github.com/OvertureMaps/matchers/blob/main/packages/overture_matchers/docs/reruns.md) |
-| Understand the design of the port | [python-migration.md](https://github.com/OvertureMaps/matchers/blob/main/docs/python-migration.md) |
+| Look up a param or the run folder layout | [Run reference](https://labs.overturemaps.org/matchers/overture_matchers/docs/run-reference/) |
+| Look up a job's stages and outputs | [Places job](https://labs.overturemaps.org/matchers/overture_matchers/docs/places/) |
+| Look up a module, class or function | [API reference](https://labs.overturemaps.org/matchers/reference/overture_matchers/) |
+| Understand how runs resume | [How reruns work](https://labs.overturemaps.org/matchers/overture_matchers/docs/reruns/) |
+| Understand the design of the port | [Python migration](https://labs.overturemaps.org/matchers/python-migration/) |
 
 ## Development
 

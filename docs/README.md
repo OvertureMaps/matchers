@@ -10,6 +10,8 @@
 
 Python matchers for conflating Overture Maps data.
 
+Documentation: <https://labs.overturemaps.org/matchers/>
+
 This repository implements matching for Overture's places, divisions, and addresses [themes](https://docs.overturemaps.org/theme-definitions-table.html). Matching is about ID assignment — incoming records from data providers are matched against a persistent baseline. If a record matches, it takes the baseline record's GERS ID. If nothing matches, it gets a new one.
 
 ```mermaid

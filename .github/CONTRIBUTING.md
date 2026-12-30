@@ -29,6 +29,24 @@ uv run ruff check . && uv run ruff format --check .
 
 CI lints every pull request and tests each package the pull request changes.
 
+## Documentation
+
+The [docs site](https://labs.overturemaps.org/matchers/) is built from docstrings, `docs/` and the package READMEs and docs, and publishes on merge to `main`. New modules in an existing package appear automatically. Don't list modules in a README: describe each module's scope in its docstring, which the API reference shows. Nested lists in docstrings need a 4-space indent and a blank line before the first item.
+
+A new package needs:
+
+- `docs/my_package/README.md` containing `{% include-markdown "../../packages/my_package/README.md" %}`
+- entries in `mkdocs.yml` under `nav`, `mkdocstrings.handlers.python.paths` and `api-autonav.modules`
+- a link in both `docs/index.md` and `docs/reference/index.md`
+
+A new page in a package's `docs/` needs a `nav` entry and a page at the same path under `docs/my_package/docs/` that includes it with `rewrite-relative-urls=false`.
+
+Preview from the repo root:
+
+```bash
+uv run --only-group docs mkdocs serve
+```
+
 ## Releases
 
 Each package releases on its own. Squash-merge PR titles follow [Conventional Commits](https://www.conventionalcommits.org/), and on push to `main` they decide each touched package's next version (`fix:` patch, `feat:` minor, `!` major). There is no version field to edit. See [PACKAGE_VERSIONING.md](../docs/PACKAGE_VERSIONING.md).

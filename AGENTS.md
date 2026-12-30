@@ -45,8 +45,10 @@ Behavior changes to `packages/overture_matchers` update the matching docs in the
 | Run folder layout or stage markers in `core/io.py` | The layout block in `docs/run-reference.md`, and `docs/reruns.md` |
 | `run_stage` or the rerun guard in `core/stages.py` and `core/config.py` | `docs/reruns.md`, including its diagram |
 | A job's stages, outputs, required params or extra Spark packages | That job's page, for example `docs/places.md`, including its stage table and diagram |
-| A new job or theme | A new reference page in `docs/`, a row in the README's Jobs table, and rows in `docs/README.md` and the README's Documentation table |
-| A new module | A row in the README's Modules table |
+| A new job or theme | A new reference page in `docs/`, a row in the README's Jobs table, rows in `docs/README.md` and the README's Documentation table, and a docs site page (see [CONTRIBUTING.md](.github/CONTRIBUTING.md#documentation)) |
+| A new module | Its module docstring, which the generated API reference shows |
+
+API docs are generated from docstrings, so don't hand-maintain API listings. `uv run --only-group docs mkdocs build --strict`, from the repo root, must pass.
 | Install or run commands, or the pinned Spark and Sedona versions in `pyproject.toml` | The Install and Run sections of `packages/overture_matchers/README.md` |
 
 Skip the doc edit when no reader-observable behavior changes. Do not add doc edits to show the docs were considered.
@@ -55,10 +57,9 @@ Skip the doc edit when no reader-observable behavior changes. Do not add doc edi
 
 `packages/overture_matchers/README.md` is the page PyPI displays.
 
-- Keep it an overview: description, install, run, the Modules and Jobs tables, and links. Detail goes in `packages/overture_matchers/docs/`.
+- Keep it an overview: description, install, run, the Jobs table, and links. Detail goes in `packages/overture_matchers/docs/`.
 - Use absolute `https://` links only. PyPI does not resolve relative links.
 - No Mermaid diagrams and no GitHub admonitions (`> [!NOTE]`). PyPI renders neither.
-- Modules rows describe each module's scope, not an inventory of functions, so the rows stay true as modules grow.
 - Edits to this file release a patch version on merge, because the file is in the package's release path filters. Edits under `docs/` do not.
 
 ## Rules for every doc
