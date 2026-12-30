@@ -37,10 +37,13 @@ _PARAM_FIELDS = {
     "modelTestsJar": "model_tests_jar",
     "blockingResolution": "blocking_resolution",
     "mode": "mode",
+    "includeBaselineBaseline": "include_baseline_baseline",
+    "candidateClusterMap": "candidate_cluster_map",
+    "candidateCandidateRunPath": "candidate_candidate_run_path",
 }
-_REQUIRED = ("output_path", "input", "baseline", "provider")
-_BOOLS = ("match_history", "output_debug")
-_PATH_MAPS = ("input", "baseline")
+_REQUIRED = ("output_path", "input", "provider")
+_BOOLS = ("match_history", "output_debug", "include_baseline_baseline")
+_PATH_MAPS = ("input", "baseline", "candidate_cluster_map")
 
 
 class MatchingMode(StrEnum):
@@ -48,6 +51,8 @@ class MatchingMode(StrEnum):
 
     CONFLATION = "conflation"
     LINKAGE = "linkage"
+    CANDIDATE_CANDIDATE = "candidate_candidate"
+    CANDIDATE_BASELINE = "candidate_baseline"
 
 
 LIBPOSTAL_DATA_DIR_CONF = "spark.sedona.libpostal.dataDir"
@@ -135,6 +140,8 @@ class RunConfig:
     """Settings for one matching run.
 
     Attributes:
+        baseline: Baseline records by feature type, or None in
+            ``candidate_candidate`` mode.
         baseline_provider: Provider to stamp on a baseline that has no
             ``provider`` column, such as a Places release. Places only.
         match_history: Whether candidates with history matches skip scoring.
@@ -144,13 +151,27 @@ class RunConfig:
             dataset. Only places metrics read it.
         blocking_resolution: Quadkey zoom (1 to 23) for ``blocking_keys`` and
             ``signature`` in places setup. Places defaults to 16 when unset.
-        mode: Matching mode, ``"conflation"`` (default) or ``"linkage"``.
+        mode: Matching mode: ``"conflation"`` (default), ``"linkage"``,
+            ``"candidate_candidate"``, or ``"candidate_baseline"``.
+        include_baseline_baseline: Whether ``candidate_baseline`` mode also
+            includes baseline-baseline pairs. Defaults to False.
+        candidate_cluster_map: Optional candidate cluster map from a prior
+            ``candidate_candidate`` run, keyed by feature type. Used in
+            ``candidate_baseline`` mode to compose ``fallout`` back to all
+            original candidates. Mutually exclusive with
+            ``candidate_candidate_run_path``.
+        candidate_candidate_run_path: Optional output folder of a prior
+            ``candidate_candidate`` run. Used in ``candidate_baseline`` mode
+            to read ``candidate_cluster_map``, ``candidates``, and ``matches``
+            so the Step 2 run folder contains all original candidates, unified
+            matches, composed fallout, and full-corpus metrics. Mutually
+            exclusive with ``candidate_cluster_map``.
     """
 
     output_path: str
     input: dict[str, list[str]]
-    baseline: dict[str, list[str]]
     provider: str
+    baseline: dict[str, list[str]] | None = None
     baseline_provider: str | None = None
     # Scala's theme configs default this to true.
     match_history: bool = True
@@ -161,6 +182,9 @@ class RunConfig:
     model_tests_jar: str | None = None
     blocking_resolution: int | None = None
     mode: MatchingMode = MatchingMode.CONFLATION
+    include_baseline_baseline: bool = False
+    candidate_cluster_map: dict[str, list[str]] | None = None
+    candidate_candidate_run_path: str | None = None
 
     @classmethod
     def from_params(cls, params: dict[str, Any]) -> RunConfig:
@@ -173,10 +197,22 @@ class RunConfig:
             for param, field in _PARAM_FIELDS.items()
             if not is_unset(params.get(param))
         }
-        missing = [f for f in _REQUIRED if f not in values]
+        if "mode" in values:
+            values["mode"] = _parse_mode(values["mode"])
+        mode = values.get("mode", MatchingMode.CONFLATION)
+        required = (
+            _REQUIRED
+            if mode == MatchingMode.CANDIDATE_CANDIDATE
+            else (*_REQUIRED, "baseline")
+        )
+        missing = [f for f in required if f not in values]
         if missing:
             raise ValueError(f"missing required params: {missing}")
         values["output_path"] = rewrite_s3_to_s3a(values["output_path"].rstrip("/"))
+        if "candidate_candidate_run_path" in values:
+            values["candidate_candidate_run_path"] = rewrite_s3_to_s3a(
+                values["candidate_candidate_run_path"].rstrip("/")
+            )
         for field in ("previous_metrics_path", "model_jar", "model_tests_jar"):
             if field in values:
                 values[field] = rewrite_s3_to_s3a(values[field])
@@ -187,10 +223,36 @@ class RunConfig:
             values["blocking_resolution"] = _parse_blocking_resolution(
                 values["blocking_resolution"]
             )
-        if "mode" in values:
-            values["mode"] = _parse_mode(values["mode"])
         for field in _PATH_MAPS:
-            values[field] = _parse_path_map(field, values[field])
+            if field in values:
+                values[field] = _parse_path_map(field, values[field])
+        if mode == MatchingMode.CANDIDATE_CANDIDATE:
+            if "baseline" in values:
+                raise ValueError("baseline cannot be set in candidate_candidate mode")
+            if "baseline_provider" in values:
+                raise ValueError(
+                    "baselineProvider cannot be set in candidate_candidate mode"
+                )
+        if mode != MatchingMode.CANDIDATE_BASELINE:
+            if values.get("include_baseline_baseline"):
+                raise ValueError(
+                    "includeBaselineBaseline can only be true in candidate_baseline mode"
+                )
+            if "candidate_cluster_map" in values:
+                raise ValueError(
+                    "candidateClusterMap can only be set in candidate_baseline mode"
+                )
+            if "candidate_candidate_run_path" in values:
+                raise ValueError(
+                    "candidateCandidateRunPath can only be set in candidate_baseline mode"
+                )
+        if (
+            "candidate_candidate_run_path" in values
+            and "candidate_cluster_map" in values
+        ):
+            raise ValueError(
+                "candidateCandidateRunPath and candidateClusterMap are mutually exclusive"
+            )
         return cls(**values)
 
     def to_json(self, spark: SparkSession) -> str:

@@ -54,14 +54,15 @@ class MetricInputs:
     """Everything a shared metric can read.
 
     ``candidates`` and ``baseline`` are the raw inputs, ``finalized_*`` are setup's
-    outputs, and ``results`` is the assigned output. ``previous_metrics`` is
-    optional: a metric that needs it has no rows when it is missing.
+    outputs, and ``results`` is the assigned output. ``baseline`` and
+    ``finalized_baseline`` are None for candidate-only runs. ``previous_metrics``
+    is optional: a metric that needs it has no rows when it is missing.
     """
 
     candidates: DataFrame
-    baseline: DataFrame
+    baseline: DataFrame | None
     finalized_candidates: DataFrame
-    finalized_baseline: DataFrame
+    finalized_baseline: DataFrame | None
     matches: DataFrame
     results: DataFrame
     provider: str

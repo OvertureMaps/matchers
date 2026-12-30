@@ -37,6 +37,13 @@ class MatchingOutput(NamedTuple):
     matches: DataFrame
 
 
+class CandidateClusterOutput(NamedTuple):
+    """Deduplicated candidates (with original IDs) and the full cluster map."""
+
+    final: DataFrame
+    candidate_cluster_map: DataFrame
+
+
 class AssignIdsOutput(NamedTuple):
     """The records with their IDs, and the fallout."""
 

@@ -71,6 +71,17 @@ def _count_distinct_pair_ids(pairs: DataFrame) -> int:
     )
 
 
+def compute_candidate_only_counts(inputs: MetricInputs) -> list[MetricRow]:
+    """Compute input, deduplicated result, and reduction counts without a baseline."""
+    input_count = inputs.candidates.count()
+    result_count = inputs.results.count()
+    return [
+        ("MatchCandidateInputCount", float(input_count), ""),
+        ("MatchResultsCount", float(result_count), ""),
+        ("MatchReductionCount", float(input_count - result_count), ""),
+    ]
+
+
 def compute_match_type_distribution(inputs: MetricInputs) -> list[MetricRow]:
     """Compute pairs by sub-type, and the share of IDs duplicated on their own side."""
     by_type = (
@@ -81,15 +92,11 @@ def compute_match_type_distribution(inputs: MetricInputs) -> list[MetricRow]:
     candidate_duplicate_count = _count_distinct_pair_ids(
         inputs.matches.where(F.col("match_sub_type") == CANDIDATE_CANDIDATE)
     )
-    baseline_duplicate_count = _count_distinct_pair_ids(
-        inputs.matches.where(F.col("match_sub_type") == BASELINE_BASELINE)
-    )
-    return [
+    rows: list[MetricRow] = [
         ("MatchTypeDistribution", float(row["count"]), row["match_sub_type"] or "")
         for row in by_type
     ] + [
         ("MatchCandidateDuplicates", float(candidate_duplicate_count), ""),
-        ("MatchBaselineDuplicates", float(baseline_duplicate_count), ""),
         (
             "MatchCandidateDuplicateShare",
             compute_percentage(
@@ -97,12 +104,20 @@ def compute_match_type_distribution(inputs: MetricInputs) -> list[MetricRow]:
             ),
             "",
         ),
-        (
-            "MatchBaselineDuplicateShare",
-            compute_percentage(baseline_duplicate_count, inputs.baseline.count()),
-            "",
-        ),
     ]
+    if inputs.baseline is not None:
+        baseline_duplicate_count = _count_distinct_pair_ids(
+            inputs.matches.where(F.col("match_sub_type") == BASELINE_BASELINE)
+        )
+        rows += [
+            ("MatchBaselineDuplicates", float(baseline_duplicate_count), ""),
+            (
+                "MatchBaselineDuplicateShare",
+                compute_percentage(baseline_duplicate_count, inputs.baseline.count()),
+                "",
+            ),
+        ]
+    return rows
 
 
 def summarize_match_clusters(matches: DataFrame) -> DataFrame:
@@ -220,9 +235,11 @@ def compute_cluster_size_by_country(inputs: MetricInputs) -> list[MetricRow]:
     Null and empty countries form one group. An ID in both candidates and baseline has
     two country rows, so its cluster is counted once per row.
     """
-    countries = inputs.finalized_candidates.select("id", "country").unionByName(
-        inputs.finalized_baseline.select("id", "country")
-    )
+    countries = inputs.finalized_candidates.select("id", "country")
+    if inputs.finalized_baseline is not None:
+        countries = countries.unionByName(
+            inputs.finalized_baseline.select("id", "country")
+        )
     stat_columns = _build_size_stat_columns(
         "candidate_entity_count", (99, 95, 75, 50, 25), {"total": F.count(F.lit(1))}
     )
@@ -253,6 +270,8 @@ def compute_gers_id_uniqueness(inputs: MetricInputs) -> list[MetricRow]:
 
 def _filter_non_history_candidates(inputs: MetricInputs) -> DataFrame:
     """Filter to candidates that setup did not already match through history."""
+    if "base_ids" not in inputs.finalized_candidates.columns:
+        return inputs.finalized_candidates
     return inputs.finalized_candidates.where(F.col("base_ids").isNull())
 
 
@@ -387,6 +406,16 @@ PLACES_METRICS: tuple[tuple[str, PlacesMetric], ...] = (
     ("GERS ID Uniqueness", compute_gers_id_uniqueness),
     ("Places Blocking Metrics", compute_blocking_metrics),
     ("Places Match Rates", compute_match_rates),
+    ("Places Feature Stats", compute_feature_stats),
+    ("Places Score Distribution", compute_score_distribution),
+)
+
+CANDIDATE_ONLY_METRICS: tuple[tuple[str, PlacesMetric], ...] = (
+    ("Candidate Counts", compute_candidate_only_counts),
+    ("Places Match Type Distribution", compute_match_type_distribution),
+    ("Places Cluster Stats", compute_cluster_stats),
+    ("Cluster Sizes By Country", compute_cluster_size_by_country),
+    ("Places Blocking Metrics", compute_blocking_metrics),
     ("Places Feature Stats", compute_feature_stats),
     ("Places Score Distribution", compute_score_distribution),
 )

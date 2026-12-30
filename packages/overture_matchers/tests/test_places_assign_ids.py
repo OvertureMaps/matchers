@@ -5,7 +5,12 @@
 import pytest
 
 from overture_matchers.ids import assign_ids
-from overture_matchers.places.selection import select_best_matches_and_fallout
+from overture_matchers.places.selection import (
+    compose_fallout_with_candidate_cluster_map,
+    select_best_matches_and_fallout,
+    select_candidate_clusters_and_map,
+    validate_candidate_cluster_map,
+)
 
 PAIR_COLUMNS = [
     "cluster_id",
@@ -143,3 +148,111 @@ def test_assign_ids_rejects_null_or_repeated_candidate_ids(spark, tmp_path, ids)
     selected_matches = spark.createDataFrame([("a", None)], "id string, base_id string")
     with pytest.raises(ValueError, match="candidates have"):
         assign_ids(candidates, selected_matches, "acme", "place", str(tmp_path))
+
+
+def test_select_candidate_clusters_and_map_selects_one_per_cluster(spark):
+    matches = spark.createDataFrame(
+        [
+            build_match_pair("nomatch-1", "n1", None, NO_MATCH_KIND, 0.0),
+            build_match_pair("cc-1", "c1", "c2", CANDIDATE_CANDIDATE_KIND, 0.8),
+            build_match_pair("cc-1", "c2", "c3", CANDIDATE_CANDIDATE_KIND, 0.9),
+            build_match_pair("cc-2", "d1", "d2", CANDIDATE_CANDIDATE_KIND, 0.7),
+        ],
+        PAIR_COLUMNS,
+    )
+    selected_ids, cluster_map = select_candidate_clusters_and_map(matches)
+    assert {row.id for row in selected_ids.collect()} == {"n1", "c2", "d2"}
+    assert {
+        (row.id, row.selected_id, row.cluster_id) for row in cluster_map.collect()
+    } == {
+        ("n1", "n1", "nomatch-1"),
+        ("c1", "c2", "cc-1"),
+        ("c2", "c2", "cc-1"),
+        ("c3", "c2", "cc-1"),
+        ("d1", "d2", "cc-2"),
+        ("d2", "d2", "cc-2"),
+    }
+
+
+def test_select_candidate_clusters_and_map_rejects_baseline_clusters(spark):
+    matches = spark.createDataFrame(
+        [build_match_pair("cb", "c1", "B1", CANDIDATE_BASELINE_KIND, 0.9)],
+        PAIR_COLUMNS,
+    )
+    with pytest.raises(ValueError, match="unexpected clusters"):
+        select_candidate_clusters_and_map(matches)
+
+
+def test_validate_candidate_cluster_map_accepts_valid_and_rejects_invalid(spark):
+    candidates = spark.createDataFrame([("c1",), ("c3",)], "id string")
+    valid_map = spark.createDataFrame(
+        [("c1", "c1", "k1"), ("c2", "c1", "k1"), ("c3", "c3", "k2")],
+        "id string, selected_id string, cluster_id string",
+    )
+    validate_candidate_cluster_map(valid_map, candidates)
+
+    with pytest.raises(ValueError, match="missing required columns"):
+        validate_candidate_cluster_map(
+            spark.createDataFrame([("c1",)], "id string"), candidates
+        )
+    with pytest.raises(ValueError, match="repeated ids"):
+        validate_candidate_cluster_map(
+            spark.createDataFrame(
+                [("c1", "c1"), ("c1", "c1"), ("c3", "c3")],
+                "id string, selected_id string",
+            ),
+            candidates,
+        )
+    with pytest.raises(ValueError, match="null ids"):
+        validate_candidate_cluster_map(
+            spark.createDataFrame(
+                [(None, "c1"), ("c1", "c1"), ("c3", "c3")],
+                "id string, selected_id string",
+            ),
+            candidates,
+        )
+    with pytest.raises(ValueError, match="map to themselves"):
+        validate_candidate_cluster_map(
+            spark.createDataFrame(
+                [("c1", "c2"), ("c2", "c3"), ("c3", "c3")],
+                "id string, selected_id string",
+            ),
+            spark.createDataFrame([("c2",), ("c3",)], "id string"),
+        )
+    with pytest.raises(ValueError, match="missing from input candidates"):
+        validate_candidate_cluster_map(
+            valid_map, spark.createDataFrame([("c1",)], "id string")
+        )
+    # Full un-deduplicated candidates passed alongside cluster map are rejected
+    with pytest.raises(ValueError, match="not selected_ids"):
+        validate_candidate_cluster_map(
+            valid_map,
+            spark.createDataFrame([("c1",), ("c2",), ("c3",)], "id string"),
+        )
+
+
+def test_compose_fallout_with_candidate_cluster_map_resolves_transitively(spark):
+    # CC clustered {c1, c2} -> c1, {c3, c4} -> c3, {c5} -> c5.
+    # CB merged {c1, c3} -> c1 (so c3 fell out to c1) and kept c5.
+    cc_map = spark.createDataFrame(
+        [
+            ("c1", "c1"),
+            ("c2", "c1"),
+            ("c3", "c3"),
+            ("c4", "c3"),
+            ("c5", "c5"),
+        ],
+        "id string, selected_id string",
+    )
+    selected_matches = spark.createDataFrame(
+        [("c1", "B1"), ("c5", None)], "id string, base_id string"
+    )
+    cb_fallout = spark.createDataFrame([("c3", "c1")], "id string, duplicate_of string")
+    composed = compose_fallout_with_candidate_cluster_map(
+        selected_matches, cb_fallout, cc_map
+    )
+    assert {(row.id, row.duplicate_of) for row in composed.collect()} == {
+        ("c2", "c1"),
+        ("c3", "c1"),
+        ("c4", "c1"),
+    }

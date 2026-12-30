@@ -205,6 +205,7 @@ def _block_pairs(
     model: PlacesModel,
     compute_name_idf: Callable[[Column], Column],
     score_pairs: Callable[[list[Column]], Column],
+    include_right_self_join: bool = False,
 ) -> DataFrame:
     spark = left_records.sparkSession
     shuffle_partitions = int(spark.conf.get(SHUFFLE_PARTITIONS_CONF))
@@ -229,13 +230,24 @@ def _block_pairs(
             else records
         )
 
+    left_with_idf = add_name_idf(left_records)
+    right_with_idf = None if right_records is None else add_name_idf(right_records)
     spatial_pairs = get_spatial_blocking_pairs(
-        add_name_idf(left_records),
+        left_with_idf,
         carried_columns,
         model.blocking_radius_meters,
         num_spatial_partitions,
-        right_records=None if right_records is None else add_name_idf(right_records),
+        right_records=right_with_idf,
     )
+    if include_right_self_join and right_with_idf is not None:
+        right_self_pairs = get_spatial_blocking_pairs(
+            right_with_idf,
+            carried_columns,
+            model.blocking_radius_meters,
+            num_spatial_partitions,
+            right_records=None,
+        )
+        spatial_pairs = spatial_pairs.unionByName(right_self_pairs)
 
     surviving_keys = prune_blocking_pairs(spatial_pairs, model, score_pairs)
 
@@ -300,6 +312,49 @@ def get_blocking_pairs(
     return _block_pairs(unioned, None, model, compute_name_idf, score_pairs)
 
 
+def get_candidate_candidate_blocking_pairs(
+    candidates: DataFrame,
+    model: PlacesModel,
+    compute_name_idf: Callable[[Column], Column],
+    score_pairs: Callable[[list[Column]], Column],
+) -> DataFrame:
+    """Get candidate-to-candidate pairs that pass blocking.
+
+    Self-joins ``candidates`` on ``id < base_id``.
+    """
+    return _block_pairs(
+        _tag_blocking_records(candidates, CANDIDATE),
+        None,
+        model,
+        compute_name_idf,
+        score_pairs,
+    )
+
+
+def get_candidate_baseline_blocking_pairs(
+    candidates: DataFrame,
+    baseline: DataFrame,
+    model: PlacesModel,
+    compute_name_idf: Callable[[Column], Column],
+    score_pairs: Callable[[list[Column]], Column],
+    include_baseline_baseline: bool = False,
+) -> DataFrame:
+    """Get candidate-to-baseline pairs that pass blocking, optionally with baseline-baseline pairs.
+
+    Spatial-joins ``candidates`` against ``baseline`` (oriented by ID). When
+    ``include_baseline_baseline`` is true, also self-joins ``baseline`` on
+    ``id < base_id``. Never generates candidate-candidate pairs.
+    """
+    return _block_pairs(
+        _tag_blocking_records(candidates, CANDIDATE),
+        _tag_blocking_records(baseline, BASELINE),
+        model,
+        compute_name_idf,
+        score_pairs,
+        include_right_self_join=include_baseline_baseline,
+    )
+
+
 def get_linkage_blocking_pairs(
     candidates: DataFrame,
     baseline: DataFrame,
@@ -313,10 +368,11 @@ def get_linkage_blocking_pairs(
     candidate-candidate and baseline-baseline pairs) and orients each pair in
     ID order so blocking and scoring match conflation.
     """
-    return _block_pairs(
-        _tag_blocking_records(candidates, CANDIDATE),
-        _tag_blocking_records(baseline, BASELINE),
+    return get_candidate_baseline_blocking_pairs(
+        candidates,
+        baseline,
         model,
         compute_name_idf,
         score_pairs,
+        include_baseline_baseline=False,
     )
