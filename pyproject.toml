@@ -10,7 +10,7 @@ package = false
 required-version = ">=0.13.4"
 
 [dependency-groups]
-dev = ["ruff==0.17.7"]
+dev = ["ruff==0.17.8"]
 # Builds the docs site (see mkdocs.yml).
 docs = [
     { include-group = "dev" },  # mkdocstrings formats signatures with ruff
