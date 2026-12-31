@@ -9,7 +9,6 @@ This repository is the Python port of Overture's Scala matchers, which assign GE
 | Path | Holds |
 | --- | --- |
 | `packages/overture_matchers` | The published package: `core` is the run plumbing every theme shares, and each theme has its own subpackage with a `job` module. |
-| `parity` | A harness that compares two matcher runs on the same input. |
 | `docs` | Repo-wide docs: the port design and package versioning. |
 
 Each directory under `packages/` is an independent package with its own `uv.lock`. The repo root is not a package: its `pyproject.toml` pins ruff and holds the lint rules every package extends.

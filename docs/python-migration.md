@@ -7,14 +7,14 @@ This final major section of this document is titled "Details for agents" -- as t
 ## Goal and constraints
 
 - To port the pipeline to Python/PySpark -- and take the opportunity to clean up the code a little.
-- The matching's final output should stay as close to Scala's as is reasonably possible. This can be verified by running the parity harness (see Parity below). Exact parity is not required (but it would be nice).
+- The matching's final output should stay as close to Scala's as is reasonably possible. Exact parity is not required (but it would be nice).
 - Production runs on AWS Glue 5 (Spark 3.5, Python 3.11), launched by the places and divisions match DAGs in tf-data-platform.
 
 ## Current system (Scala), in brief
 
 This is just a summary of how the Scala matching works today:
 
-- `Main` runs four stages chosen by `--stages`: setup, matching, assignid, metrics. Stages hand off only through folders under the run's S3 output path (`candidates/`, `baseline/`, `matches/`, `final/`, `fallout/`, `metrics/`). With `outputDebug` on, matching also writes `blocking/`, `scores/` and `matches_validated/`, and assignid writes `idMap/` (each candidate's `id` and `assigned_id`). The parity harness reads `idMap/`.
+- `Main` runs four stages chosen by `--stages`: setup, matching, assignid, metrics. Stages hand off only through folders under the run's S3 output path (`candidates/`, `baseline/`, `matches/`, `final/`, `fallout/`, `metrics/`). With `outputDebug` on, matching also writes `blocking/`, `scores/` and `matches_validated/`, and assignid writes `idMap/` (each candidate's `id` and `assigned_id`).
 - Each stage calls the slots of a `Theme` (Transformer, HistoryFilter, EmbeddingsGenerator, Matcher, IdAssignmentPipeline). The config JSON in `resources/configs/` picks each slot's class.
 - Matchers form an inheritance chain: `PlacesUnionedMatcher extends PlacesMatcher extends Matcher`, and each level overrides most of the one above.
   - `PlacesUnionedMatcher` (production places) unions candidates and baseline, spatially self-joins within the model jar's radius (Sedona), prunes with an XGBoost blocking model at the jar's threshold (400 m and 0.188 in model 0.1.19), scores with a 28-feature XGBoost model (p ≥ 0.48), and clusters with GraphFrames connected components. Candidates with history matches skip blocking and scoring. Their history pairs join the scored pairs after the model, with `composite_score` and `prediction` set to 1.
@@ -368,35 +368,18 @@ Each package is versioned from its own `<package>-v<version>` tags through pytho
 | `PlaceTextNormalizer` (Java) | Keep as a JVM UDF via `registerJavaFunction` during the port. The Java class ships in the same `places-matcher-model` jar as the model files. | Training calls it the same way. Porting it to Python is a later, separately measured step. |
 | Spark sketch binaries | Small Python reader for Spark's CountMinSketch and BloomFilter formats | Do not re-export as exact lookup tables: the sketches are approximate and the current features include their errors. |
 
-## Parity
-
-`compare.py` compares two run folders and reports, for people to review:
-
-1. ID agreement: the share of candidates with the same outcome in both runs, overall and broken down by country and by match type. A candidate agrees when both runs reuse the same GERS ID, both mint a new ID for the same group of candidates, or both drop it as a duplicate of the same record (fallout). New IDs are random, so their values are never compared. A candidate missing from either run's `idMap/` and `fallout/` counts as a disagreement.
-2. Cluster agreement: of the record pairs one run groups together, the share the other run also groups together, measured in both directions. GraphFrames `cluster_id` values are arbitrary, so only which records share a cluster counts.
-
-Method, set up before any porting:
-
-- A fixed regional test input, large enough to cover several countries and scripts.
-- A second pair of runs with `matchHistory` off. In the reference places run, 57.5M of 61.5M candidates are history matched, and those skip blocking and scoring, so a comparison with history matching on mostly checks history matching.
-- Pin both sides to the same model. The Scala jar shades in its model version (`places.matcher.model.version` in its `pom.xml`), so a Python-vs-Scala run passes the jar of that version as `modelJar`.
-- Mixed mode: copy a Scala run's earlier stage outputs into a new run folder at the same paths, write markers for those stages, and run the Python job. It skips the marked stages, so differences in the next stage's output come from that stage alone. A comparison of one stage's outputs gets built when matching is ported, shaped by what that work needs. Mixed mode is a development tool only; production never mixes Scala and Python stages.
-
-The harness lives in a top-level `parity/` directory, outside `packages/`, and is deleted once Scala is archived.
-
 Until cutover, places keeps Scala's four stages and job params keep Scala's argument names. Outputs keep Scala's layout, `<postfix>/type=<feature_type>/`, with Scala's `<postfix>` names and columns, so a Scala run folder and a Python run folder look the same. Python adds only `config.json` and the `_completed_stages/` markers. The layout is a contract with its readers. Changing it means a parallel change: write both layouts, move the readers, then drop the old one.
 
 ## Sequencing
 
-1. Parity harness (#2).
-2. Shared framework: `RunConfig`, I/O.
-3. Spike on a staging run, before porting places: Sedona 1.9.1 `ParseAddress` on the provider data where the custom jpostal build originally fixed an executor hang, and Python worker memory on Glue at full scale with rapidfuzz, a booster and the sketch readers loaded.
-4. Places setup stage: Sedona `ParseAddress` with the v1.0.0 data, phones, `PlaceTextNormalizer` JVM UDF, signatures.
-5. Places ID assignment and metrics.
-6. Places matcher (`PlacesUnionedMatcher` behavior only; `PlacesMatcher` is not ported).
-7. Divisions.
-8. Addresses.
-9. Behavior changes, one at a time, each with an expected-delta check and a GERS churn review:
+1. Shared framework: `RunConfig`, I/O.
+2. Spike on a staging run, before porting places: Sedona 1.9.1 `ParseAddress` on the provider data where the custom jpostal build originally fixed an executor hang, and Python worker memory on Glue at full scale with rapidfuzz, a booster and the sketch readers loaded.
+3. Places setup stage: Sedona `ParseAddress` with the v1.0.0 data, phones, `PlaceTextNormalizer` JVM UDF, signatures.
+4. Places ID assignment and metrics.
+5. Places matcher (`PlacesUnionedMatcher` behavior only; `PlacesMatcher` is not ported).
+6. Divisions.
+7. Addresses.
+8. Behavior changes, one at a time, each with an expected-delta check and a GERS churn review:
    - remove baseline-baseline pairs from candidate runs (OvertureMaps/overture-matchers#431), which also cuts blocking from about 42B to an estimated 2-3B pairs
    - apply overrides in places
    - deterministic divisions selection, if not already adopted in step 7
@@ -498,17 +481,6 @@ Implementation details behind the design above.
 - XGBoost runs with `nthread=1`, and the job sets `OMP_NUM_THREADS=1`, so 32 Python workers per Glue worker don't oversubscribe the cores.
 - Cache with an explicit serialized storage level (`MEMORY_AND_DISK_SER`, as Scala's loader does), on narrow projections, and `unpersist()` as soon as the branches that read it finish.
 - Glue: each worker runs up to 32 Python worker processes outside the JVM heap, each holding rapidfuzz, the booster and sketch readers. Test memory at full scale.
-
-### Parity
-
-There is no Scala-vs-Scala baseline. No places step depends on row order: ties break by score, then ID, and new group IDs are random but the comparison matches groups by their members. Divisions and addresses do have order-dependent steps (`first(...)`, greedy selection, `dropDuplicates`, the top-50 cut); if their comparison shows differences nobody can explain, check run-to-run variation then.
-
-Harness layout: `parity/` sits outside `packages/`, so nothing in it ships to PyPI.
-
-- `compare.py` is a standalone uv script with inline dependencies. Scala and Python run folders share a layout, so it reads both the same way. It reads output parquet with DuckDB, locally or straight from S3, with no Spark, and prints JSON.
-- `test_compare.py` tests it on small local parquet fixtures. Nothing touches AWS.
-- `README.md` gives the plain `aws` CLI commands that start Glue runs, each in its own run folder (a distinct `runId` for Scala, a distinct `outputPath` for Python), and that copy a Scala run's earlier stage outputs into a new run folder and write their stage markers for mixed mode.
-- The regional test input lives at a private path passed as an argument, never committed.
 
 ### Known parity traps
 
