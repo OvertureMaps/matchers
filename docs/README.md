@@ -32,12 +32,11 @@ Each matcher runs as a PySpark job on AWS Glue 5 (Spark 3.5, Python 3.11). This 
 
 Each directory under [packages/](../packages) with a `pyproject.toml` and a `tests/` directory is one package, versioned and published to PyPI on its own.
 
-## Design and parity
+## Design
 
 | Path | What it holds |
 | --- | --- |
 | [python-migration.md](python-migration.md) | The design for the port: the Scala system in brief, the target structure, library swaps and sequencing. |
-| [parity/](../parity) | A harness that compares two matcher runs on the same input and prints where they differ. |
 
 ## Releases
 
